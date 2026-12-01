@@ -131,7 +131,8 @@ function filtered() {
   const q = ui.q.trim().toLowerCase();
   return S.assets.filter(a => {
     if (ui.cat !== 'All' && a.cat !== ui.cat) return false;
-    if (ui.status === '__faults') { if (!faultsOf(a).length) return false; }
+    if (ui.status === '__dup') { if (!dupIds.has(a.id)) return false; }
+    else if (ui.status === '__faults') { if (!faultsOf(a).length) return false; }
     else if (ui.status === '__ct') { if (!['none', 'expired', 'soon'].includes(ctState(a).k)) return false; }
     else if (ui.status !== 'All' && a.status !== ui.status) return false;
     if (q && ![a.gcfNo, a.internalNo, a.plate, a.description, a.custodian, a.notes].join(' ').toLowerCase().includes(q)) return false;
@@ -140,8 +141,10 @@ function filtered() {
 }
 
 function renderRegister() {
+  computeDups();
   $('#siteLine').textContent = [S.settings.company, S.settings.site].filter(Boolean).join(' · ') || 'Trucks · Light vehicles · Trailers';
   $('#banner').innerHTML = S.banner ? `<div class="banner"><span>Loaded ${SEED.length} vehicles from your Control Technique sheet. Check plates against the originals, or use Data, Import to load your own file.</span><button class="link" id="bannerClose">Dismiss</button></div>` : '';
+  if (dupIds.size) { $('#banner').innerHTML += `<div class="banner dupban"><span><b>${dupIds.size} assets share a reference number</b> (GCF no, internal no or plate). Fix them so each reference is used once.</span><button class="link" id="showDup">Show them</button></div>`; $('#showDup').onclick = () => { ui.status = '__dup'; ui.cat = 'All'; renderRegister(); }; }
   const bc = $('#bannerClose'); if (bc) bc.onclick = () => { S.banner = false; save(); renderRegister(); };
 
   const A = S.assets;
@@ -160,7 +163,7 @@ function renderRegister() {
   $$('#catChips .chip').forEach(b => b.onclick = () => { ui.cat = b.dataset.cat; renderRegister(); });
 
   const sf = $('#statusFilter');
-  sf.innerHTML = [['All', 'All statuses'], ...STATUSES.map(s => [s, s]), ['__faults', 'Has open faults'], ['__ct', 'CT missing, expired or due']]
+  sf.innerHTML = [['All', 'All statuses'], ...STATUSES.map(s => [s, s]), ['__faults', 'Has open faults'], ['__ct', 'CT missing, expired or due'], ['__dup', 'Duplicate references']]
     .map(([v, l]) => `<option value="${esc(v)}" ${ui.status === v ? 'selected' : ''}>${esc(l)}</option>`).join('');
 
   const list = filtered();
@@ -179,6 +182,7 @@ function cardHTML(a) {
         <span class="pill ${cls}">${esc(a.status)}</span>
         <span class="pill ${ct.cls}">${esc(ct.txt)}</span>
         ${f ? `<span class="pill bad">${f} fault${f > 1 ? 's' : ''}</span>` : ''}
+        ${dupIds.has(a.id) ? '<span class="pill bad">DUPLICATE</span>' : ''}
       </span>
     </button></div>`;
 }
@@ -230,7 +234,7 @@ function openForm(id) {
     if (el.tagName === 'SELECT') return;
     if (el.type === 'checkbox') el.checked = !!draft[el.dataset.f]; else el.value = draft[el.dataset.f] ?? '';
   });
-  renderChecklist(); ctHint();
+  renderChecklist(); ctHint(); { const dn = $('#dupNote'); if (dn) { dn.hidden = true; dn.innerHTML = ''; } }
   window.scrollTo(0, 0);
 }
 function ctHint() {
@@ -270,14 +274,48 @@ $('#form').addEventListener('change', e => {
   if (e.target.id === 'f-cat') { draft.cat = e.target.value; draft.checks = {}; renderChecklist(); }
 });
 
+
+/* ---------- duplicate references ---------- */
+const normRef = v => String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const REF_FIELDS = [['gcfNo', 'GCF no'], ['internalNo', 'Internal no'], ['plate', 'Plate']];
+// Conflicts for asset a against the others: the same reference used in any of GCF no, internal no or plate.
+function conflictsOf(a, pool) {
+  const out = [], mine = REF_FIELDS.map(([f, l]) => [f, l, normRef(a[f])]).filter(x => x[2]);
+  mine.forEach(([f, l, v], i) => mine.slice(i + 1).forEach(([f2, l2, v2]) => { if (v === v2) out.push({ self: true, msg: `${l} and ${l2} are the same (${a[f]})` }); }));
+  (pool || S.assets).forEach(o => {
+    if (o.id === a.id) return;
+    mine.forEach(([f, l, v]) => REF_FIELDS.forEach(([f2, l2]) => { if (normRef(o[f2]) === v) out.push({ other: o, msg: `${l} ${a[f]} is already used as ${l2} on ${idLabel(o)}${o.description ? ' (' + o.description + ')' : ''}` }); }));
+  });
+  return out;
+}
+let dupIds = new Set();
+function computeDups() {
+  dupIds = new Set();
+  const seen = new Map();
+  S.assets.forEach(a => REF_FIELDS.forEach(([f]) => { const v = normRef(a[f]); if (!v) return; if (!seen.has(v)) seen.set(v, new Set()); seen.get(v).add(a.id); }));
+  seen.forEach(ids => { if (ids.size > 1) ids.forEach(id => dupIds.add(id)); });
+  S.assets.forEach(a => { if (conflictsOf(a).some(c => c.self)) dupIds.add(a.id); });
+}
 function commit() {
   if (!(draft.gcfNo || draft.internalNo || draft.plate || draft.description)) { toast('Enter a GCF no, internal no, plate or description.'); return false; }
   if (faultsOf(draft).length && ['Operational', 'Not inspected'].includes(draft.status)) { draft.status = 'Running with defects'; toast('Status set to Running with defects because faults are logged.'); }
+  const cf = conflictsOf(draft);
+  if (cf.length) { showDup(cf); toast('Not saved: duplicate reference. See the note on the form.'); return false; }
   draft.updated = new Date().toISOString();
   const i = S.assets.findIndex(a => a.id === draft.id);
   if (i >= 0) S.assets[i] = draft; else S.assets.push(draft);
   save(); scheduleSync(); return true;
 }
+
+function showDup(cf) {
+  let n = $('#dupNote');
+  if (!n) { n = document.createElement('div'); n.id = 'dupNote'; n.className = 'dupnote'; $('#form').insertBefore(n, $('#form').firstChild); }
+  n.hidden = !cf.length;
+  n.innerHTML = cf.length ? `<b>Duplicate reference. This asset cannot be saved until it is fixed.</b><ul>${[...new Set(cf.map(c => c.msg))].map(m => `<li>${esc(m)}</li>`).join('')}</ul>` : '';
+  if (cf.length) n.scrollIntoView({ block: 'center' });
+}
+$('#form').addEventListener('input', e => { if (e.target.matches && e.target.matches('[data-f=gcfNo],[data-f=internalNo],[data-f=plate]') && draft) { const t = Object.assign({}, draft, { [e.target.dataset.f]: e.target.value }); showDupLive(conflictsOf(t)); } });
+function showDupLive(cf) { const n = $('#dupNote'); if (!cf.length && !n) return; showDup.call(null, cf); }
 $('#form').addEventListener('submit', e => { e.preventDefault(); if (commit()) { toast('Asset saved'); draft = null; go('register'); } });
 $('#saveAdd').onclick = () => { if (commit()) { toast('Saved. Add the next one.'); openForm(null); } };
 $('#formCancel').onclick = () => { draft = null; go('register'); };
@@ -318,6 +356,7 @@ function summary(list) {
   return c;
 }
 function reportHTML() {
+  computeDups();
   const m = repMeta(), list = reportAssets(), sm = summary(list);
   const notInsp = list.filter(a => a.status === 'Not inspected').length;
   const byCat = CATS.map(cat => { const l = list.filter(a => a.cat === cat); return l.length ? { cat, n: l.length, s: summary(l), ni: l.filter(a => a.status === 'Not inspected').length } : null; }).filter(Boolean);
@@ -343,7 +382,7 @@ function reportHTML() {
   </tbody></table>` : ''}
   <h4>Asset register</h4>
   ${list.length ? `<table><thead><tr><th>GCF no</th><th>Internal</th><th>Plate</th><th>Description</th><th>Category</th><th>Status</th><th>CT expiry</th><th>Faults</th></tr></thead><tbody>
-    ${list.map(a => { const f = faultsOf(a).length; return `<tr><td>${esc(a.gcfNo)}</td><td>${esc(a.internalNo)}</td><td>${esc(a.plate)}</td><td>${esc(a.description)}</td><td>${esc(a.cat)}</td><td>${esc(a.status)}</td><td>${ctCell(a)}</td><td>${f ? `<span class="t-bad">${f}</span>` : '0'}</td></tr>`; }).join('')}
+    ${list.map(a => { const f = faultsOf(a).length; return `<tr><td>${esc(a.gcfNo)}</td><td>${esc(a.internalNo)}</td><td>${esc(a.plate)}${dupIds.has(a.id) ? ' <span class="t-bad">DUPLICATE</span>' : ''}</td><td>${esc(a.description)}</td><td>${esc(a.cat)}</td><td>${esc(a.status)}</td><td>${ctCell(a)}</td><td>${f ? `<span class="t-bad">${f}</span>` : '0'}</td></tr>`; }).join('')}
   </tbody></table>` : '<p class="muted">No assets in the register yet.</p>'}
   ${detail.length ? `<h4>Faults and notes</h4>` + detail.map(a => {
     const fs = faultsOf(a), cls = STATUS_CLASS[a.status] || 'mute';
@@ -407,10 +446,11 @@ function rows(list) {
     'Site': a.site, 'Department': a.dept, 'Driver / custodian': a.custodian, 'Odometer / hours': a.odo, 'Status': a.status,
     'CT certificate no': a.ctNo, 'CT issue date': a.ctIssue, 'CT expiry date': a.ctExpiry, 'Days to expiry': daysTo(a.ctExpiry) ?? '',
     'Copy in asset folder': a.inFolder ? 'Yes' : '', 'Copy given to vehicle / driver': a.givenDriver ? 'Yes' : '', 'CT document status': a.ctDoc,
-    'Open faults': faultsOf(a).length, 'Faults': faultsOf(a).map(f => f.item + (f.note ? ': ' + f.note : '')).join('; '), 'Notes': a.notes
+    'Duplicate reference': dupIds.has(a.id) ? 'YES' : '', 'Open faults': faultsOf(a).length, 'Faults': faultsOf(a).map(f => f.item + (f.note ? ': ' + f.note : '')).join('; '), 'Notes': a.notes
   }));
 }
 function exportXlsx(list, name) {
+  computeDups();
   if (!window.XLSX) return exportCsv(list, name);
   const m = repMeta(), wb = XLSX.utils.book_new();
   const DOWN = ['Grounded', 'Awaiting parts', 'In workshop'];
@@ -436,6 +476,7 @@ function exportXlsx(list, name) {
   D.push(['Control Technique expiring within 30 days', cnt(list, a => ctState(a).k === 'soon')]);
   D.push(['Control Technique expired', cnt(list, a => ctState(a).k === 'expired')]);
   D.push(['No Control Technique on file', cnt(list, a => ctState(a).k === 'none')]);
+  D.push(['Assets with a duplicate reference', cnt(list, a => dupIds.has(a.id))]);
   D.push([]);
   D.push(['BY CATEGORY', 'Total', 'Operational', 'Running with defects', 'Down', 'Not inspected', 'Open faults', 'CT missing or expired']);
   SHEETS.forEach(([, c]) => { const l = catList(c); D.push([c, l.length, cnt(l, a => a.status === 'Operational' || a.status === 'Standby'), cnt(l, a => a.status === 'Running with defects'), cnt(l, a => DOWN.includes(a.status)), cnt(l, a => a.status === 'Not inspected'), faultN(l), ctBadN(l)]); });
@@ -471,6 +512,7 @@ function exportXlsx(list, name) {
   download(`${name}-${todayISO()}.xlsx`, new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
 }
 function exportCsv(list, name) {
+  computeDups();
   const r = rows(list); if (!r.length) return toast('Nothing to export');
   const keys = Object.keys(r[0]), q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
   const csv = '﻿' + [keys.map(q).join(','), ...r.map(o => keys.map(k => q(o[k])).join(','))].join('\r\n');
@@ -567,7 +609,7 @@ function importSheet(ws, sheetName) {
     if (ex) { Object.keys(a).forEach(k => { if (!['id', 'checks', 'status'].includes(k) && a[k] !== '' && a[k] !== false) ex[k] = a[k]; }); ex.updated = a.updated; updated++; }
     else { S.assets.push(a); added++; }
   });
-  S.banner = false; save(); scheduleSync(); closeModal(); toast(`Imported: ${added} added, ${updated} updated`); go('register');
+  S.banner = false; save(); scheduleSync(); closeModal(); computeDups(); toast(`Imported: ${added} added, ${updated} updated${dupIds.size ? '. ' + dupIds.size + ' assets share a reference, see Duplicate references in the filter.' : ''}`); go('register');
 }
 function closeModal() { $('#modal').hidden = true; $('#modal').innerHTML = ''; }
 $('#importFile').addEventListener('change', async e => {

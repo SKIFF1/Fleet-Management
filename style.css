@@ -212,3 +212,7 @@ table.mini { width: 100%; border-collapse: collapse; font-size: 14px; } table.mi
 
 .urow { display: flex; justify-content: space-between; gap: 8px; align-items: center; border-bottom: 1px solid var(--line); padding: 8px 0; }
 .uact { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+
+.dupnote { border: 2px solid var(--bad); background: #fdecea; color: #7a1712; border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; }
+.dupnote ul { margin: 6px 0 0 18px; padding: 0; }
+.banner.dupban { border-color: var(--bad); background: #fdecea; }
