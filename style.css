@@ -219,3 +219,5 @@ table.mini { width: 100%; border-collapse: collapse; font-size: 14px; } table.mi
 
 .ltoken { border: 1px solid var(--line); border-radius: 6px; padding: 10px; margin: 8px 0; display: flex; flex-direction: column; gap: 6px; }
 .lrow2 { display: flex; gap: 12px; align-items: center; } .lrow2 span { flex: 1; }
+
+.gcfrow { display: flex; gap: 6px; } .gcfrow select { width: 84px; flex-shrink: 0; } .gcfrow input { min-width: 0; flex: 1; }

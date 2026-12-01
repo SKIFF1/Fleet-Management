@@ -145,7 +145,7 @@ function renderRegister() {
   $('#siteLine').textContent = [S.settings.company, S.settings.site].filter(Boolean).join(' · ') || 'Trucks · Light vehicles · Trailers';
   $('#banner').innerHTML = S.banner ? `<div class="banner"><span>Loaded ${SEED.length} vehicles from your Control Technique sheet. Check plates against the originals, or use Data, Import to load your own file.</span><button class="link" id="bannerClose">Dismiss</button></div>` : '';
   if (dupIds.size) { $('#banner').innerHTML += `<div class="banner dupban"><span><b>${dupIds.size} assets share a reference number</b> (GCF no, internal no or plate). Fix them so each reference is used once.</span><button class="link" id="showDup">Show them</button></div>`; $('#showDup').onclick = () => { ui.status = '__dup'; ui.cat = 'All'; renderRegister(); }; }
-  { const tp = tidyPlan(); if (tp.length) { $('#banner').innerHTML += `<div class="banner"><span>${tp.length} assets do not follow the numbering format (GCF nn, TRU-nn, LV-nn, TR-nn).</span><button class="link" id="tidyBtn">Review and fix</button></div>`; $('#tidyBtn').onclick = openTidy; } }
+  { const tp = tidyPlan(); if (tp.length) { $('#banner').innerHTML += `<div class="banner"><span>${tp.length} assets do not follow the numbering format (GCF nn or GC nn, TRU-nn, LV-nn, TR-nn).</span><button class="link" id="tidyBtn">Review and fix</button></div>`; $('#tidyBtn').onclick = openTidy; } }
   const bc = $('#bannerClose'); if (bc) bc.onclick = () => { S.banner = false; save(); renderRegister(); };
 
   const A = S.assets;
@@ -236,7 +236,7 @@ function openForm(id) {
     if (el.tagName === 'SELECT') return;
     if (el.type === 'checkbox') el.checked = !!draft[el.dataset.f]; else el.value = draft[el.dataset.f] ?? '';
   });
-  renderChecklist(); ctHint(); { const dn = $('#dupNote'); if (dn) { dn.hidden = true; dn.innerHTML = ''; } }
+  syncPre(); renderChecklist(); ctHint(); { const dn = $('#dupNote'); if (dn) { dn.hidden = true; dn.innerHTML = ''; } }
   window.scrollTo(0, 0);
 }
 function ctHint() {
@@ -271,6 +271,13 @@ $('#form').addEventListener('input', e => {
   const f = e.target.dataset.f; if (!f) return;
   draft[f] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
   if (f === 'ctExpiry') ctHint();
+  if (f === 'gcfNo') syncPre();
+});
+$('#f-gcfPre').addEventListener('change', e => {
+  const pre = e.target.value, cur = parseRef(draft.gcfNo), auto = draft._auto && draft.gcfNo === draft._auto.gcf;
+  if (!cur || auto) { const g = fmtGcf(nextNum('gcf', draft.cat, draft.id, pre), null, pre); draft.gcfNo = g; if (draft._auto) draft._auto.gcf = g; }
+  else draft.gcfNo = fmtGcf(cur.n, cur.d, pre);
+  setRefFields(); showDup(conflictsOf(draft));
 });
 $('#form').addEventListener('change', e => {
   if (e.target.id === 'f-cat') { draft.cat = e.target.value; draft.checks = {}; renderChecklist(); if (!editing) { presetRefs(draft); setRefFields(); showDup(conflictsOf(draft)); } }
@@ -282,28 +289,30 @@ $('#form').addEventListener('change', e => {
 const PREFIX = { 'Truck': 'TRU', 'Light vehicle': 'LV', 'Trailer': 'TR' };
 const parseRef = v => { const m = String(v || '').trim().toUpperCase().match(/^([A-Z]+)[\s-]*0*(\d+)$/); return m ? { p: m[1], n: +m[2], d: m[0].replace(/^[A-Z]+[\s-]*/, '') } : null; };
 const fmtInternal = (cat, n) => (PREFIX[cat] || 'TRU') + '-' + String(n).padStart(2, '0');
-const fmtGcf = (n, d) => 'GCF ' + (d || n);
-const GCF_PREFIXES = ['GCF', 'GC', 'GVR', 'GRV'];
-function nextNum(kind, cat, skipId) {
+const fmtGcf = (n, d, pre) => (pre || 'GCF') + ' ' + (d || n);
+const GCF_PREFIXES = ['GCF', 'GC', 'GVR'];
+function nextNum(kind, cat, skipId, pre) {
   let max = 0;
   S.assets.forEach(a => {
     if (a.id === skipId) return;
     const r = parseRef(kind === 'gcf' ? a.gcfNo : a.internalNo);
     if (!r) return;
-    if (kind === 'gcf' ? GCF_PREFIXES.includes(r.p) : r.p === PREFIX[cat]) max = Math.max(max, r.n);
+    if (kind === 'gcf' ? r.p === (pre || 'GCF') : r.p === PREFIX[cat]) max = Math.max(max, r.n);
   });
   let n = max + 1;
   const used = new Set(S.assets.filter(a => a.id !== skipId).flatMap(a => [a.gcfNo, a.internalNo, a.plate].map(normRef)));
-  while (used.has(normRef(kind === 'gcf' ? fmtGcf(n) : fmtInternal(cat, n)))) n++;
+  while (used.has(normRef(kind === 'gcf' ? fmtGcf(n, null, pre) : fmtInternal(cat, n)))) n++;
   return n;
 }
 function presetRefs(d, force) {
   const auto = d._auto || (d._auto = { gcf: '', internal: '' });
-  const g = fmtGcf(nextNum('gcf', d.cat, d.id)), i = fmtInternal(d.cat, nextNum('int', d.cat, d.id));
+  const pre = (parseRef(d.gcfNo) || {}).p; const gp = GCF_PREFIXES.includes(pre) ? pre : 'GCF';
+  const g = fmtGcf(nextNum('gcf', d.cat, d.id, gp), null, gp), i = fmtInternal(d.cat, nextNum('int', d.cat, d.id));
   if (force || !d.gcfNo || d.gcfNo === auto.gcf) { d.gcfNo = g; auto.gcf = g; }
   if (force || !d.internalNo || d.internalNo === auto.internal) { d.internalNo = i; auto.internal = i; }
 }
-function setRefFields() { $('#f-gcfNo').value = draft.gcfNo; $('#f-internalNo').value = draft.internalNo; }
+function setRefFields() { $('#f-gcfNo').value = draft.gcfNo; $('#f-internalNo').value = draft.internalNo; syncPre(); }
+function syncPre() { const p = (parseRef(draft.gcfNo) || {}).p; $('#f-gcfPre').value = GCF_PREFIXES.includes(p) ? p : 'GCF'; }
 
 /* ---------- tidy existing reference numbers ---------- */
 function tidyPlan() {
@@ -314,7 +323,7 @@ function tidyPlan() {
     const ch = {};
     const g = parseRef(a.gcfNo);
     if (g && GCF_PREFIXES.includes(g.p)) {
-      const v = fmtGcf(g.n, g.d);
+      const v = fmtGcf(g.n, g.d, g.p);
       if (v !== a.gcfNo) {
         const clash = S.assets.find(o => o !== a && [o.gcfNo, o.internalNo, o.plate].map(normRef).includes(normRef(v)));
         if (clash) ch.blocked = `${a.gcfNo} would become ${v}, which ${idLabel(clash)} already uses. Fix it by hand.`; else ch.gcfNo = v;
@@ -339,7 +348,7 @@ function tidyPlan() {
 function openTidy() {
   const plan = tidyPlan();
   if (!plan.length) return toast('All reference numbers already follow the format.');
-  openModal2(`<h3>Tidy reference numbers</h3><div class="muted">Format: GCF nn, TRU-nn for trucks, LV-nn for light vehicles, TR-nn for trailers. Untick any change you do not want.</div>
+  openModal2(`<h3>Tidy reference numbers</h3><div class="muted">Format: GCF nn or GC nn, TRU-nn for trucks, LV-nn for light vehicles, TR-nn for trailers. Untick any change you do not want.</div>
     <div class="implist">${plan.map((p, i) => `<label class="chk"><input type="checkbox" data-t="${i}" ${p.ch.gcfNo || p.ch.internalNo ? 'checked' : 'disabled'}> <span><b>${esc(p.a.description || p.a.plate || p.a.cat)}</b> (${esc(p.a.cat)})<br>${p.ch.blocked ? `<span class="t-bad">${esc(p.ch.blocked)}</span><br>` : ''}${p.ch.gcfNo ? `GCF: ${esc(p.a.gcfNo)} &rarr; <b>${esc(p.ch.gcfNo)}</b><br>` : ''}${p.ch.internalNo ? `Internal: ${esc(p.a.internalNo)} &rarr; <b>${esc(p.ch.internalNo)}</b>` : ''}</span></label>`).join('')}</div>
     <div class="row"><button class="btn primary" id="tOk">Apply selected</button><button class="btn" id="tNo">Cancel</button></div>`);
   $('#tNo').onclick = closeModal;
@@ -377,7 +386,7 @@ function commit() {
   if (faultsOf(draft).length && ['Operational', 'Not inspected'].includes(draft.status)) { draft.status = 'Running with defects'; toast('Status set to Running with defects because faults are logged.'); }
   if (draft._auto && draft.gcfNo === draft._auto.gcf && draft.internalNo === draft._auto.internal && !draft.plate && !draft.description) { toast('Enter a description or a plate. The numbers alone are not enough.'); return false; }
   delete draft._auto;
-  { const r = parseRef(draft.internalNo); if (r && r.p === PREFIX[draft.cat]) draft.internalNo = fmtInternal(draft.cat, r.n); const g = parseRef(draft.gcfNo); if (g && g.p === 'GCF') draft.gcfNo = fmtGcf(g.n, g.d); }
+  { const r = parseRef(draft.internalNo); if (r && r.p === PREFIX[draft.cat]) draft.internalNo = fmtInternal(draft.cat, r.n); const g = parseRef(draft.gcfNo); if (g && GCF_PREFIXES.includes(g.p)) draft.gcfNo = fmtGcf(g.n, g.d, g.p); }
   const cf = conflictsOf(draft);
   if (cf.length) { showDup(cf); toast('Not saved: duplicate reference. See the note on the form.'); return false; }
   draft.updated = new Date().toISOString();
