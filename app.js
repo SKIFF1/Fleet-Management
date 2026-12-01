@@ -545,6 +545,26 @@ function summary(list) {
   });
   return c;
 }
+
+/* ---------- CT register (one line per asset) ---------- */
+function ctRows(list) {
+  const rank = a => { const c = ctState(a); return c.k === 'expired' ? 0 : a.ctConfirmed === false && a.ctExpiry ? 1 : c.k === 'soon' ? 2 : c.k === 'none' ? 3 : 4; };
+  return list.slice().sort((a, b) => rank(a) - rank(b) || String(a.ctExpiry || '9999').localeCompare(String(b.ctExpiry || '9999'))).map(a => {
+    const c = ctState(a), pend = a.ctConfirmed === false && !!a.ctExpiry;
+    const status = c.k === 'none' ? 'No CT on file' : c.k === 'expired' ? 'EXPIRED' : pend ? 'Registered, not confirmed' : c.k === 'soon' ? 'Due within 30 days' : 'Valid';
+    return { a, c, pend, status, cls: c.k === 'expired' || c.k === 'none' ? 'bad' : pend || c.k === 'soon' ? 'warn' : 'ok' };
+  });
+}
+function ctRegisterHTML(list) {
+  const rows = ctRows(list); if (!rows.length) return '';
+  const n = k => rows.filter(r => r.status === k).length;
+  return `<h4>CT register (one line per asset)</h4>
+    <div class="sumgrid"><div><b>${n('Valid')}</b><span>Valid</span></div><div><b>${n('Due within 30 days')}</b><span>Due in 30 days</span></div><div><b>${n('EXPIRED')}</b><span>Expired</span></div><div><b>${n('No CT on file')}</b><span>No CT on file</span></div><div><b>${n('Registered, not confirmed')}</b><span>Not confirmed</span></div></div>
+    <table><thead><tr><th>Asset</th><th>Plate</th><th>Description</th><th>CT no</th><th>Issued</th><th>Expiry</th><th>Days left</th><th>Status</th><th>CT sticker</th><th>Sighted</th></tr></thead><tbody>
+    ${rows.map(({ a, c, status, cls }) => `<tr><td>${esc(idLabel(a))}</td><td>${esc(a.plate)}</td><td>${esc(a.description)}</td><td>${esc(a.ctNo)}</td><td>${a.ctIssue ? esc(fmtDate(a.ctIssue)) : ''}</td><td>${a.ctExpiry ? esc(fmtDate(a.ctExpiry)) : ''}</td><td>${c.d === null ? '' : c.d}</td><td><span class="t-${cls}">${esc(status)}</span></td><td>${a.ctSticker ? 'Yes' : 'No'}</td><td>${a.sighted || a.unrecorded ? 'Yes' : 'No'}</td></tr>`).join('')}
+    </tbody></table>`;
+}
+
 function reportHTML() {
   computeDups();
   const m = repMeta(), list = reportAssets(), sm = summary(list), vc = auditCounts(list);
@@ -577,6 +597,7 @@ function reportHTML() {
   ${list.length ? `<table><thead><tr><th>GCF no</th><th>Internal</th><th>Plate</th><th>Description</th><th>Category</th><th>Status</th><th>CT expiry</th><th>Faults</th></tr></thead><tbody>
     ${list.map(a => { const f = faultsOf(a).length; return `<tr><td>${esc(a.gcfNo)}</td><td>${esc(a.internalNo)}</td><td>${esc(a.plate)}${dupIds.has(a.id) ? ' <span class="t-bad">DUPLICATE</span>' : ''}</td><td>${esc(a.description)}</td><td>${esc(a.cat)}</td><td>${esc(a.status)}</td><td>${ctCell(a)}</td><td>${f ? `<span class="t-bad">${f}</span>` : '0'}</td></tr>`; }).join('')}
   </tbody></table>` : '<p class="muted">No assets in the register yet.</p>'}
+  ${ctRegisterHTML(list)}
   ${detail.length ? `<h4>Faults and notes</h4>` + detail.map(a => {
     const fs = faultsOf(a), cls = STATUS_CLASS[a.status] || 'mute';
     return `<div class="blk">
@@ -600,7 +621,7 @@ function reportText() {
   if (m.prepared) L.push('Prepared by: ' + m.prepared);
   L.push('');
   L.push(`Assets: ${sm.total} | Operational: ${sm.ok} | Defects/down: ${sm.def + sm.down} | Open faults: ${sm.faults} | CT missing/expired: ${sm.ctBad}`);
-  L.push('');
+  { const cr = ctRows(list).filter(r => r.cls !== 'ok'); if (cr.length) { L.push(`*CT register: attention (${cr.length})*`); cr.forEach(r => L.push(`- ${idLabel(r.a)}${r.a.plate ? ' ' + r.a.plate : ''}: ${r.status}${r.a.ctExpiry ? ' ' + fmtDate(r.a.ctExpiry) : ''}`)); L.push(''); } }
   { const ac = auditCounts(list); L.push(`*Site verification:* Compliant ${ac.ok} | Action needed ${ac.action} | Unrecorded ${ac.unrecorded} | Ghost ${ac.ghost}`); L.push(''); }
   CATS.forEach(cat => {
     const l = list.filter(a => a.cat === cat); if (!l.length) return;
@@ -702,6 +723,9 @@ function exportXlsx(list, name) {
   { const order = ['action', 'unrecorded', 'ghost', 'ok'];
     const vr = list.slice().sort((a, b) => order.indexOf(auditOf(a).k) - order.indexOf(auditOf(b).k)).map(a => ({ 'Audit category': AUDIT[auditOf(a).k].label, 'Category': a.cat, 'GCF No': a.gcfNo, 'Internal No': a.internalNo, 'Plate': a.plate, 'Description': a.description, 'Sighted on site': a.sighted || a.unrecorded ? 'Yes' : 'No', 'Date sighted': a.sightedDate ? fmtDate(a.sightedDate) : '', 'GCF sticker applied': a.sticker ? 'Yes' : 'No', 'CT expiry': a.ctExpiry ? fmtDate(a.ctExpiry) : 'None', 'Action needed': auditOf(a).issues.join('; '), 'Reason not sighted': auditOf(a).k === 'ghost' ? a.unaccReason : '', 'Notes': a.notes }));
     const wv = XLSX.utils.json_to_sheet(vr.length ? vr : [{ Note: 'No assets' }]); wv['!cols'] = [26, 14, 12, 12, 14, 24, 10, 13, 10, 13, 34, 32, 40].map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, wv, 'Site verification'); }
+  // CT register
+  { const cr = ctRows(list).map(({ a, c, status }) => ({ 'GCF No': a.gcfNo, 'Internal No': a.internalNo, 'Plate': a.plate, 'Description': a.description, 'Category': a.cat, 'Site': a.site, 'CT certificate no': a.ctNo, 'CT issue date': a.ctIssue ? fmtDate(a.ctIssue) : '', 'CT expiry date': a.ctExpiry ? fmtDate(a.ctExpiry) : '', 'Days left': c.d === null ? '' : c.d, 'Status': status, 'CT sticker on vehicle': a.ctSticker ? 'Yes' : 'No', 'Sighted on site': a.sighted || a.unrecorded ? 'Yes' : 'No', 'Confirmed': a.ctConfirmed === false ? 'NOT YET' : 'Yes' }));
+    const wc = XLSX.utils.json_to_sheet(cr.length ? cr : [{ Note: 'No assets' }]); wc['!cols'] = [10, 12, 14, 26, 14, 14, 18, 13, 13, 9, 24, 12, 12, 11].map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, wc, 'CT register'); }
   // Faults
   const fl = []; list.forEach(a => faultsOf(a).forEach(f => fl.push({ 'Category': a.cat, 'GCF No': a.gcfNo, 'Internal No': a.internalNo, 'Plate': a.plate, 'Description': a.description, 'Checklist item': f.item, 'Fault detail': f.note })));
   const wf = XLSX.utils.json_to_sheet(fl.length ? fl : [{ 'Note': 'No open faults' }]);
