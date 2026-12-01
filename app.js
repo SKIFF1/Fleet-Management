@@ -145,6 +145,7 @@ function renderRegister() {
   $('#siteLine').textContent = [S.settings.company, S.settings.site].filter(Boolean).join(' · ') || 'Trucks · Light vehicles · Trailers';
   $('#banner').innerHTML = S.banner ? `<div class="banner"><span>Loaded ${SEED.length} vehicles from your Control Technique sheet. Check plates against the originals, or use Data, Import to load your own file.</span><button class="link" id="bannerClose">Dismiss</button></div>` : '';
   if (dupIds.size) { $('#banner').innerHTML += `<div class="banner dupban"><span><b>${dupIds.size} assets share a reference number</b> (GCF no, internal no or plate). Fix them so each reference is used once.</span><button class="link" id="showDup">Show them</button></div>`; $('#showDup').onclick = () => { ui.status = '__dup'; ui.cat = 'All'; renderRegister(); }; }
+  { const tp = tidyPlan(); if (tp.length) { $('#banner').innerHTML += `<div class="banner"><span>${tp.length} assets do not follow the numbering format (GCF nn, TRU-nn, LV-nn, TR-nn).</span><button class="link" id="tidyBtn">Review and fix</button></div>`; $('#tidyBtn').onclick = openTidy; } }
   const bc = $('#bannerClose'); if (bc) bc.onclick = () => { S.banner = false; save(); renderRegister(); };
 
   const A = S.assets;
@@ -221,6 +222,7 @@ function openForm(id) {
   const ex = id && S.assets.find(a => a.id === id);
   editing = !!ex;
   draft = ex ? JSON.parse(JSON.stringify(ex)) : blank();
+  if (!ex) presetRefs(draft, true);
   current = 'form';
   $$('.view').forEach(v => v.hidden = v.id !== 'view-form');
   $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.go === 'form'));
@@ -271,9 +273,83 @@ $('#form').addEventListener('input', e => {
   if (f === 'ctExpiry') ctHint();
 });
 $('#form').addEventListener('change', e => {
-  if (e.target.id === 'f-cat') { draft.cat = e.target.value; draft.checks = {}; renderChecklist(); }
+  if (e.target.id === 'f-cat') { draft.cat = e.target.value; draft.checks = {}; renderChecklist(); if (!editing) { presetRefs(draft); setRefFields(); showDup(conflictsOf(draft)); } }
 });
 
+
+
+/* ---------- preset reference numbers ---------- */
+const PREFIX = { 'Truck': 'TRU', 'Light vehicle': 'LV', 'Trailer': 'TR' };
+const parseRef = v => { const m = String(v || '').trim().toUpperCase().match(/^([A-Z]+)[\s-]*0*(\d+)$/); return m ? { p: m[1], n: +m[2], d: m[0].replace(/^[A-Z]+[\s-]*/, '') } : null; };
+const fmtInternal = (cat, n) => (PREFIX[cat] || 'TRU') + '-' + String(n).padStart(2, '0');
+const fmtGcf = (n, d) => 'GCF ' + (d || n);
+const GCF_PREFIXES = ['GCF', 'GC', 'GVR', 'GRV'];
+function nextNum(kind, cat, skipId) {
+  let max = 0;
+  S.assets.forEach(a => {
+    if (a.id === skipId) return;
+    const r = parseRef(kind === 'gcf' ? a.gcfNo : a.internalNo);
+    if (!r) return;
+    if (kind === 'gcf' ? GCF_PREFIXES.includes(r.p) : r.p === PREFIX[cat]) max = Math.max(max, r.n);
+  });
+  let n = max + 1;
+  const used = new Set(S.assets.filter(a => a.id !== skipId).flatMap(a => [a.gcfNo, a.internalNo, a.plate].map(normRef)));
+  while (used.has(normRef(kind === 'gcf' ? fmtGcf(n) : fmtInternal(cat, n)))) n++;
+  return n;
+}
+function presetRefs(d, force) {
+  const auto = d._auto || (d._auto = { gcf: '', internal: '' });
+  const g = fmtGcf(nextNum('gcf', d.cat, d.id)), i = fmtInternal(d.cat, nextNum('int', d.cat, d.id));
+  if (force || !d.gcfNo || d.gcfNo === auto.gcf) { d.gcfNo = g; auto.gcf = g; }
+  if (force || !d.internalNo || d.internalNo === auto.internal) { d.internalNo = i; auto.internal = i; }
+}
+function setRefFields() { $('#f-gcfNo').value = draft.gcfNo; $('#f-internalNo').value = draft.internalNo; }
+
+/* ---------- tidy existing reference numbers ---------- */
+function tidyPlan() {
+  const plan = [], taken = new Set(S.assets.flatMap(a => [a.gcfNo, a.internalNo, a.plate].map(normRef)).filter(Boolean));
+  const pend = new Map(); // numbers reserved during this plan per prefix
+  const free = (cat, n) => { const k = normRef(fmtInternal(cat, n)); return !taken.has(k); };
+  S.assets.forEach(a => {
+    const ch = {};
+    const g = parseRef(a.gcfNo);
+    if (g && GCF_PREFIXES.includes(g.p)) {
+      const v = fmtGcf(g.n, g.d);
+      if (v !== a.gcfNo) {
+        const clash = S.assets.find(o => o !== a && [o.gcfNo, o.internalNo, o.plate].map(normRef).includes(normRef(v)));
+        if (clash) ch.blocked = `${a.gcfNo} would become ${v}, which ${idLabel(clash)} already uses. Fix it by hand.`; else ch.gcfNo = v;
+      }
+    }
+    const r = parseRef(a.internalNo);
+    if (r) {
+      const want = PREFIX[a.cat];
+      if (r.p === want) { const v = fmtInternal(a.cat, r.n); if (v !== a.internalNo) ch.internalNo = v; }
+      else if (['TRU', 'TRL', 'TR', 'LV'].includes(r.p)) {
+        // wrong prefix for the category (for example a trailer numbered TRU 21): keep the number when free, else take the next free one
+        let n = r.n; taken.delete(normRef(a.internalNo));
+        if (!free(a.cat, n)) { n = nextNum('int', a.cat, a.id); while (!free(a.cat, n) || (pend.get(want) || new Set()).has(n)) n++; }
+        (pend.get(want) || pend.set(want, new Set()).get(want)).add(n);
+        ch.internalNo = fmtInternal(a.cat, n); taken.add(normRef(ch.internalNo));
+      }
+    }
+    if (ch.gcfNo || ch.internalNo || ch.blocked) plan.push({ a, ch });
+  });
+  return plan;
+}
+function openTidy() {
+  const plan = tidyPlan();
+  if (!plan.length) return toast('All reference numbers already follow the format.');
+  openModal2(`<h3>Tidy reference numbers</h3><div class="muted">Format: GCF nn, TRU-nn for trucks, LV-nn for light vehicles, TR-nn for trailers. Untick any change you do not want.</div>
+    <div class="implist">${plan.map((p, i) => `<label class="chk"><input type="checkbox" data-t="${i}" ${p.ch.gcfNo || p.ch.internalNo ? 'checked' : 'disabled'}> <span><b>${esc(p.a.description || p.a.plate || p.a.cat)}</b> (${esc(p.a.cat)})<br>${p.ch.blocked ? `<span class="t-bad">${esc(p.ch.blocked)}</span><br>` : ''}${p.ch.gcfNo ? `GCF: ${esc(p.a.gcfNo)} &rarr; <b>${esc(p.ch.gcfNo)}</b><br>` : ''}${p.ch.internalNo ? `Internal: ${esc(p.a.internalNo)} &rarr; <b>${esc(p.ch.internalNo)}</b>` : ''}</span></label>`).join('')}</div>
+    <div class="row"><button class="btn primary" id="tOk">Apply selected</button><button class="btn" id="tNo">Cancel</button></div>`);
+  $('#tNo').onclick = closeModal;
+  $('#tOk').onclick = () => {
+    const now = new Date().toISOString(); let n = 0;
+    $$('[data-t]', $('#modal')).forEach(b => { if (!b.checked) return; const p = plan[+b.dataset.t]; if (p.ch.gcfNo) p.a.gcfNo = p.ch.gcfNo; if (p.ch.internalNo) p.a.internalNo = p.ch.internalNo; p.a.updated = now; n++; });
+    save(); scheduleSync(); closeModal(); toast(`${n} assets updated`); go('register');
+  };
+}
+function openModal2(html) { const m = $('#modal'); m.innerHTML = '<div class="box">' + html + '</div>'; m.hidden = false; }
 
 /* ---------- duplicate references ---------- */
 const normRef = v => String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -299,6 +375,9 @@ function computeDups() {
 function commit() {
   if (!(draft.gcfNo || draft.internalNo || draft.plate || draft.description)) { toast('Enter a GCF no, internal no, plate or description.'); return false; }
   if (faultsOf(draft).length && ['Operational', 'Not inspected'].includes(draft.status)) { draft.status = 'Running with defects'; toast('Status set to Running with defects because faults are logged.'); }
+  if (draft._auto && draft.gcfNo === draft._auto.gcf && draft.internalNo === draft._auto.internal && !draft.plate && !draft.description) { toast('Enter a description or a plate. The numbers alone are not enough.'); return false; }
+  delete draft._auto;
+  { const r = parseRef(draft.internalNo); if (r && r.p === PREFIX[draft.cat]) draft.internalNo = fmtInternal(draft.cat, r.n); const g = parseRef(draft.gcfNo); if (g && g.p === 'GCF') draft.gcfNo = fmtGcf(g.n, g.d); }
   const cf = conflictsOf(draft);
   if (cf.length) { showDup(cf); toast('Not saved: duplicate reference. See the note on the form.'); return false; }
   draft.updated = new Date().toISOString();
@@ -626,8 +705,10 @@ $('#importFile').addEventListener('change', async e => {
 
 
 /* ---------- cloud sync (Supabase) ---------- */
-const SB_URL = 'https://eyktpsogyhptxzcizrwn.supabase.co';
-const SB_KEY = 'sb_publishable_K73DXgOo181KCCCOYhxuNQ_guSTtpuz';
+const DB_KEY = 'assetRegister.db', DEFAULT_DB = { url: 'https://eyktpsogyhptxzcizrwn.supabase.co', key: 'sb_publishable_K73DXgOo181KCCCOYhxuNQ_guSTtpuz', name: 'Main database' };
+let DB = DEFAULT_DB;
+try { const d = JSON.parse(localStorage.getItem(DB_KEY)); if (d && d.url && d.key) DB = d; } catch (e) { /* default */ }
+let SB_URL = DB.url, SB_KEY = DB.key;
 const AUTH_KEY = 'assetRegister.auth';
 let auth = null;
 try { auth = JSON.parse(localStorage.getItem(AUTH_KEY)) || null; } catch (e) { auth = null; }
@@ -772,8 +853,37 @@ function renderLive() {
   $$('[data-iqy]', el).forEach(b => b.onclick = () => download(`Live-${b.dataset.n.replace(/\s+/g, '-')}.iqy`, new Blob([`WEB\r\n1\r\n${b.dataset.iqy}\r\n`], { type: 'text/plain' })));
   $$('[data-rev]', el).forEach(b => b.onclick = async () => { if (!confirm('Revoke this link? Any Excel file using it stops refreshing.')) return; try { await rest('DELETE', 'report_tokens?token=eq.' + b.dataset.rev); toast('Link revoked'); } catch (e) { toast(e.message); } loadLive(); });
 }
+
+/* ---------- choose database ---------- */
+function renderDb() {
+  const el = $('#dbBox'); if (!el) return;
+  const custom = DB !== DEFAULT_DB;
+  el.innerHTML = `<p class="muted">Connected to: <b>${esc(DB.name || DB.url)}</b><br>${esc(DB.url.replace('https://', ''))}</p>
+    <div class="actions"><button class="btn" id="dbChange">Change database</button>${custom ? '<button class="btn" id="dbReset">Back to main database</button>' : ''}</div>`;
+  $('#dbChange').onclick = () => {
+    openModal2(`<h3>Change database</h3><div class="muted">Enter the Supabase project URL and its publishable (anon) key. You will be signed out. The new project must have the same tables and functions set up. Assets on this phone stay on the phone and sync to the new database after you sign in.</div>
+      <label>Name<input id="dbName" placeholder="e.g. Kolwezi site"></label><label>Project URL<input id="dbUrl" inputmode="url" autocapitalize="none" placeholder="https://xxxx.supabase.co"></label><label>Publishable key<input id="dbKey" autocapitalize="none" placeholder="sb_publishable_..."></label>
+      <div class="row"><button class="btn primary" id="dbOk">Save and sign out</button><button class="btn" id="dbNo">Cancel</button></div>`);
+    $('#dbNo').onclick = closeModal;
+    $('#dbOk').onclick = async () => {
+      const url = $('#dbUrl').value.trim().replace(/\/+$/, ''), key = $('#dbKey').value.trim();
+      if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(url)) return toast('The URL looks like https://xxxx.supabase.co');
+      if (key.length < 20) return toast('Paste the publishable key.');
+      try { const r = await fetch(url + '/auth/v1/settings', { headers: { apikey: key } }); if (!r.ok) throw new Error('Rejected'); } catch (e) { return toast('Could not reach that database with that key. Check both and your connection.'); }
+      switchDb({ url, key, name: $('#dbName').value.trim() || url.replace('https://', '') });
+    };
+  };
+  if ($('#dbReset')) $('#dbReset').onclick = () => { if (confirm('Go back to the main database? You will be signed out.')) switchDb(null); };
+}
+function switchDb(d) {
+  try { if (d) localStorage.setItem(DB_KEY, JSON.stringify(d)); else localStorage.removeItem(DB_KEY); } catch (e) { /* ignore */ }
+  auth = null; saveAuth(); S.lastSync = null; liveTokens = null; usersCache = null; save();
+  try { localStorage.removeItem('fleetOps.v1'); } catch (e) { /* ignore */ }
+  location.reload();
+}
 function renderSync() {
   const el = $('#syncBox'); if (!el) return;
+  renderDb();
   if (auth) {
     const last = syncMsg || (S.lastSync ? 'Last synced ' + new Date(S.lastSync).toLocaleString() + '.' : 'Not synced yet.');
     const nm = auth.email.endsWith(PIN_DOMAIN) ? auth.email.slice(0, -PIN_DOMAIN.length) : auth.email;
@@ -805,7 +915,7 @@ if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigat
 
 /* ---------- bridge for the fleet modules (fleet.js) ---------- */
 window.AR = {
-  auth: () => auth, ensureToken, SB_URL, SB_KEY, toast, esc, fmtDate, todayISO, daysTo, download,
+  auth: () => auth, ensureToken, get SB_URL() { return SB_URL; }, get SB_KEY() { return SB_KEY; }, toast, esc, fmtDate, todayISO, daysTo, download,
   assets: () => S.assets, go,
   refreshReport: () => { if (current === 'report') renderReport(); },
 };
