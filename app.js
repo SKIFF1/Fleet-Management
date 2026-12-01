@@ -659,29 +659,74 @@ async function syncNow(manual) {
   } finally { syncing = false; renderSync(); }
 }
 
-async function doAuth(signup) {
-  const email = $('#sbEmail').value.trim(), password = $('#sbPass').value;
-  if (!email || password.length < 6) return toast('Enter your email and a password of 6 or more characters.');
+const PIN_SUFFIX = 'Fleet#Pin26', PIN_DOMAIN = '@fleet.local';
+let emailMode = false, usersCache = null, usersMsg = '';
+function roleOf() { try { return JSON.parse(atob(auth.access.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).app_metadata.role || ''; } catch (e) { return ''; } }
+async function doAuth() {
+  const who = $('#sbUser').value.trim().toLowerCase(), pw = $('#sbPin').value;
+  let email, password;
+  if (emailMode) { email = who; password = pw; if (!email || !password) return toast('Enter your email and password.'); }
+  else {
+    if (!/^[a-z0-9._-]{3,20}$/.test(who)) return toast('Enter your username.');
+    if (!/^\d{4}$/.test(pw)) return toast('Your PIN is 4 digits.');
+    email = who + PIN_DOMAIN; password = pw + PIN_SUFFIX;
+  }
   try {
-    const j = await authCall(signup ? 'signup' : 'token?grant_type=password', { email, password });
-    if (!setSession(j, email)) { toast('Account created. Confirm the email we sent, then sign in.'); return; }
-    toast('Signed in'); if (window.AR && AR.onAuth) AR.onAuth(); await syncNow(true);
-  } catch (e) { toast(e.message); }
+    const j = await authCall('token?grant_type=password', { email, password });
+    if (!setSession(j, email)) return toast('Sign in failed.');
+    usersCache = null; toast('Signed in'); if (window.AR && AR.onAuth) AR.onAuth(); await syncNow(true);
+  } catch (e) { toast(/invalid login/i.test(e.message) ? 'Wrong username or PIN.' : e.message); }
+}
+async function adminCall(body) {
+  await ensureToken();
+  const r = await fetch(SB_URL + '/functions/v1/admin-users', { method: 'POST', headers: { apikey: SB_KEY, Authorization: 'Bearer ' + auth.access, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || j.message || ('Error ' + r.status));
+  return j;
+}
+async function loadUsers() { try { usersCache = (await adminCall({ action: 'list' })).users; usersMsg = ''; } catch (e) { usersMsg = e.message; } renderUsers(); }
+function renderUsers() {
+  const el = $('#usersBox'); if (!el) return;
+  if (!auth || roleOf() !== 'admin') { el.innerHTML = ''; return; }
+  if (!usersCache && !usersMsg) { el.innerHTML = '<p class="muted">Loading users...</p>'; loadUsers(); return; }
+  el.innerHTML = `<h3>Users</h3><p class="muted">Admins create the logins. Each user signs in with a username and a 4-digit PIN.</p>
+    ${usersMsg ? `<p class="t-bad">${esc(usersMsg)}</p>` : ''}
+    <div class="ulist">${(usersCache || []).map(u => `<div class="urow"><div><b>${esc(u.username)}</b>${u.self ? ' (you)' : ''}<div class="muted">${esc(u.name || '')} · ${esc(u.role || 'no role')}${u.pin_login ? '' : ' · email login'}</div></div>
+      <div class="uact">${u.pin_login ? `<button class="link" data-pin="${esc(u.id)}">Reset PIN</button>` : ''}${u.self ? '' : `<button class="link" data-role="${esc(u.id)}" data-r="${u.role === 'admin' ? 'office' : 'admin'}">Make ${u.role === 'admin' ? 'office' : 'admin'}</button><button class="link" data-del="${esc(u.id)}" data-n="${esc(u.username)}">Delete</button>`}</div></div>`).join('')}</div>
+    <h4>Add user</h4><div class="grid"><label>Username<input id="nuUser" autocapitalize="none" autocomplete="off" placeholder="e.g. jean"></label><label>Name<input id="nuName" autocomplete="off"></label>
+    <label>PIN (4 digits)<input id="nuPin" inputmode="numeric" maxlength="4" autocomplete="off"></label><label>Role<select id="nuRole"><option value="office">Office (trips, checks, register)</option><option value="admin">Admin (also manages users)</option></select></label></div>
+    <div class="actions"><button class="btn primary" id="nuAdd">Create user</button></div>`;
+  const run = async (fn, ok) => { try { await fn(); toast(ok); await loadUsers(); } catch (e) { toast(e.message); } };
+  $('#nuAdd').onclick = () => run(async () => { await adminCall({ action: 'create', username: $('#nuUser').value, name: $('#nuName').value, pin: $('#nuPin').value, role: $('#nuRole').value }); }, 'User created');
+  $$('[data-pin]', el).forEach(b => b.onclick = () => { const p = prompt('New 4-digit PIN'); if (p === null) return; run(() => adminCall({ action: 'reset_pin', id: b.dataset.pin, pin: p }), 'PIN changed'); });
+  $$('[data-role]', el).forEach(b => b.onclick = () => run(() => adminCall({ action: 'set_role', id: b.dataset.role, role: b.dataset.r }), 'Role changed'));
+  $$('[data-del]', el).forEach(b => b.onclick = () => { if (confirm('Delete user ' + b.dataset.n + '? They will no longer be able to sign in.')) run(() => adminCall({ action: 'delete', id: b.dataset.del }), 'User deleted'); });
+}
+function changePin() {
+  const p = prompt('New 4-digit PIN'); if (p === null) return;
+  if (!/^\d{4}$/.test(p)) return toast('PIN must be exactly 4 digits.');
+  ensureToken().then(() => fetch(SB_URL + '/auth/v1/user', { method: 'PUT', headers: { apikey: SB_KEY, Authorization: 'Bearer ' + auth.access, 'Content-Type': 'application/json' }, body: JSON.stringify({ password: p + PIN_SUFFIX }) }))
+    .then(async r => { if (!r.ok) throw new Error(((await r.json().catch(() => ({}))).msg) || 'Could not change PIN'); toast('PIN changed'); }).catch(e => toast(e.message));
 }
 function renderSync() {
   const el = $('#syncBox'); if (!el) return;
   if (auth) {
     const last = syncMsg || (S.lastSync ? 'Last synced ' + new Date(S.lastSync).toLocaleString() + '.' : 'Not synced yet.');
-    el.innerHTML = `<p class="muted">Signed in as <b>${esc(auth.email)}</b>. ${esc(last)}</p>
-      <div class="actions"><button class="btn primary" id="syncBtn" ${syncing ? 'disabled' : ''}>Sync now</button><button class="btn" id="signOut">Sign out</button></div>`;
+    const nm = auth.email.endsWith(PIN_DOMAIN) ? auth.email.slice(0, -PIN_DOMAIN.length) : auth.email;
+    el.innerHTML = `<p class="muted">Signed in as <b>${esc(nm)}</b>${roleOf() ? ' (' + esc(roleOf()) + ')' : ''}. ${esc(last)}</p>
+      <div class="actions"><button class="btn primary" id="syncBtn" ${syncing ? 'disabled' : ''}>Sync now</button>${auth.email.endsWith(PIN_DOMAIN) ? '<button class="btn" id="chPin">Change my PIN</button>' : ''}<button class="btn" id="signOut">Sign out</button></div>`;
     $('#syncBtn').onclick = () => syncNow(true);
-    $('#signOut').onclick = () => { auth = null; saveAuth(); syncMsg = ''; renderSync(); if (window.AR && AR.onAuth) AR.onAuth(); toast('Signed out. Data stays on this phone.'); };
+    if ($('#chPin')) $('#chPin').onclick = changePin;
+    $('#signOut').onclick = () => { auth = null; saveAuth(); syncMsg = ''; usersCache = null; renderSync(); if (window.AR && AR.onAuth) AR.onAuth(); toast('Signed out. Data stays on this phone.'); };
+    renderUsers();
   } else {
-    el.innerHTML = `<p class="muted">Sign in on each phone with the same email and password to share one register. Changes sync when you have signal.</p>
-      <div class="grid"><label class="span2">Email<input id="sbEmail" type="email" autocomplete="username"></label>
-      <label>Password<input id="sbPass" type="password" autocomplete="current-password"></label></div>
-      <div class="actions"><button class="btn primary" id="sbIn">Sign in</button><button class="btn" id="sbUp">Create account</button></div>`;
-    $('#sbIn').onclick = () => doAuth(false); $('#sbUp').onclick = () => doAuth(true);
+    el.innerHTML = `<p class="muted">Sign in with the username and PIN your admin gave you. Changes sync when you have signal.</p>
+      <div class="grid"><label>${emailMode ? 'Email' : 'Username'}<input id="sbUser" autocapitalize="none" autocomplete="username"></label>
+      <label>${emailMode ? 'Password' : 'PIN'}<input id="sbPin" type="password" ${emailMode ? '' : 'inputmode="numeric" maxlength="4"'} autocomplete="current-password"></label></div>
+      <div class="actions"><button class="btn primary" id="sbIn">Sign in</button><button class="link" id="sbMode">${emailMode ? 'Use username and PIN' : 'Use email and password instead'}</button></div>`;
+    $('#sbIn').onclick = doAuth; $('#sbMode').onclick = () => { emailMode = !emailMode; renderSync(); };
+    $('#sbPin').addEventListener('keydown', e => { if (e.key === 'Enter') doAuth(); });
+    const ub = $('#usersBox'); if (ub) ub.innerHTML = '';
   }
 }
 

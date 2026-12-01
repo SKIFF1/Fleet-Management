@@ -209,3 +209,6 @@ table.mini { width: 100%; border-collapse: collapse; font-size: 14px; } table.mi
 .sumgrid.tm { grid-template-columns: repeat(4, 1fr); }
 .implist { max-height: 40vh; overflow: auto; border: 1px solid #d9dde6; padding: 6px; display: flex; flex-direction: column; gap: 6px; }
 .modal .box label { display: flex; flex-direction: column; gap: 4px; font-weight: 600; } .modal .box textarea, .modal .box input, .modal .box select { font: inherit; }
+
+.urow { display: flex; justify-content: space-between; gap: 8px; align-items: center; border-bottom: 1px solid var(--line); padding: 8px 0; }
+.uact { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
