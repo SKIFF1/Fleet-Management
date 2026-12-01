@@ -117,6 +117,7 @@
     $$('[data-t]', el).forEach(i => editing.f[i.dataset.t] = i.value);
     $$('[data-tr]', el).forEach(i => editing.tr[+i.dataset.tr] = i.value ? +i.value : null);
     $$('[data-l]', el).forEach(i => { if (editing.lines[+i.dataset.l]) editing.lines[+i.dataset.l][i.dataset.k] = i.value; });
+    editing.c = editing.c || {}; $$('[data-c]', el).forEach(i => editing.c[i.dataset.c] = i.checked);
   }
   function paint() { captureForm(); if (!$('#view-trips').hidden) renderTrips(); if (!$('#view-timers').hidden) renderTimers(); }
   const gate = () => {
@@ -263,9 +264,17 @@
         <h4>Load</h4>
         ${lines.map((l, i) => `<div class="lrow"><input data-l="${i}" data-k="product" placeholder="Product" value="${esc(l.product)}"><input data-l="${i}" data-k="description" placeholder="Description" value="${esc(l.description || '')}"><input data-l="${i}" data-k="quantity" type="number" step="any" inputmode="decimal" placeholder="Qty" value="${esc(l.quantity || '')}"><input data-l="${i}" data-k="unit" placeholder="Unit" value="${esc(l.unit || 't')}"><input data-l="${i}" data-k="weight_t" type="number" step="any" inputmode="decimal" placeholder="Weight t" value="${esc(l.weight_t || '')}">${lines.length > 1 ? `<button type="button" class="link" data-rl="${i}">Remove</button>` : ''}</div>`).join('')}
         <button type="button" class="btn" id="addLine">Add load line</button>
+        <h4>Driver and documents at planning</h4>
+        <div id="planPanel"></div>
+        <label class="chk"><input type="checkbox" data-c="horseDocs" ${(editing.c || {}).horseDocs ? 'checked' : ''}> Horse documents are on hand</label>
+        <label class="chk"><input type="checkbox" data-c="trailerDocs" ${(editing.c || {}).trailerDocs ? 'checked' : ''}> Trailer documents are on hand</label>
+        <label class="chk"><input type="checkbox" data-c="prechecks" ${(editing.c || {}).prechecks ? 'checked' : ''}> Vehicle prechecks are done (marks all 21 as Pass)</label>
+        <div class="muted">Ticked items are recorded as passed on save. Anything expired or without a date stays open and shows on the trip.</div>
         <div class="row"><button type="button" class="btn" id="addDrv">Add driver</button><button type="submit" class="btn primary">${ex ? 'Save trip' : 'Save to schedule'}</button></div>
       </form>`;
     const sync = captureForm;
+    const panel = () => { sync(); $('#planPanel', el).innerHTML = planPanelHTML(f, tr); };
+    panel(); $$('[data-t=vehicle_id],[data-tr],[data-t=driver_id]', el).forEach(x => x.addEventListener('change', panel));
     $('#fCancel').onclick = () => { editing = null; renderTrips(); };
     $('#addLine').onclick = () => { sync(); lines.push({ product: '', description: '', quantity: '', unit: 't', weight_t: '' }); renderForm(el); };
     $$('[data-rl]', el).forEach(b => b.onclick = () => { sync(); lines.splice(+b.dataset.rl, 1); renderForm(el); });
@@ -277,15 +286,46 @@
       if (!f.date) return toast('Choose the dispatch date');
       if (!ls.length) return toast('Add at least one load line');
       const ids = tr.filter(Boolean); if (new Set(ids).size !== ids.length) return toast('The same trailer is selected twice');
+      if ((editing.c || {}).prechecks && !confirm('Mark all 21 vehicle checks as passed? Only do this if the vehicle was fully checked.')) return;
       act(async () => {
         const id = await rpc('save_dispatch', { p: { id: ex ? ex.id : null, ref: f.ref, date: f.date, vehicle_id: +f.vehicle_id, driver_id: +f.driver_id, origin: f.origin, destination: f.destination, customer: f.customer, distance_km: +f.distance_km || 0, notes: f.notes,
           revenue: ex ? ex.revenue : 0, driver_cost: ex ? ex.driver_cost : 0, toll_cost: ex ? ex.toll_cost : 0, other_cost: ex ? ex.other_cost : 0,
           lines: ls.map(l => ({ product: l.product.trim(), description: l.description || '', quantity: +l.quantity || 0, unit: l.unit || 't', weight_t: +l.weight_t || 0 })) } });
         await api('DELETE', 'dispatch_couplings?dispatch_id=eq.' + id);
         if (ids.length) await api('POST', 'dispatch_couplings', ids.map((t, i) => ({ dispatch_id: id, trailer_id: t, position: i + 1 })));
+        if (ex) {
+          await api('DELETE', 'dispatch_doc_checks?dispatch_id=eq.' + id + '&subject_type=eq.Trailer' + (ids.length ? '&subject_id=not.in.(' + ids.join(',') + ')' : ''));
+          await api('DELETE', 'dispatch_doc_checks?dispatch_id=eq.' + id + '&subject_type=eq.Horse&subject_id=neq.' + (+f.vehicle_id));
+        }
+        const c = editing.c || {}; let note = '';
+        if (c.horseDocs || c.trailerDocs) {
+          await rpc('ensure_doc_checks', { p_dispatch: id });
+          const rows = await get('dispatch_doc_checks?select=*&dispatch_id=eq.' + id);
+          let bad = 0;
+          for (const r of rows) {
+            if ((r.subject_type === 'Horse' && !c.horseDocs) || (r.subject_type === 'Trailer' && !c.trailerDocs) || r.subject_type === 'Driver') continue;
+            try { await rpc('set_doc_check', { p_id: r.id, p_status: 'Pass', p_expiry: r.expiry_date || '', p_note: '', p_at: stamp() }); } catch (e) { bad++; }
+          }
+          if (bad) note = ` ${bad} document${bad > 1 ? 's' : ''} could not be confirmed (expired or no date). Fix them in the trip.`;
+        }
+        if (c.prechecks) { await rpc('ensure_checks', { p_dispatch: id }); await rpc('tick_all', { p_dispatch: id, p_category: 'Vehicle inspection', p_at: stamp() }); await rpc('tick_all', { p_dispatch: id, p_category: 'Operational', p_at: stamp() }); }
         editing = null; openId = id; week = mondayOf(f.date); await loadAll(true);
+        if (note) toast('Trip saved.' + note);
       }, 'Trip saved');
     };
+  }
+
+  function docRows(label, v) {
+    if (!v) return '';
+    const chipFor = (txt, iso) => { const t = timerCls(iso); return `<div class="plrow"><span>${esc(txt)}</span>${iso ? `<span class="pill ${t.cls}">${esc(fmtDate(iso))} · ${esc(t.txt)}</span>` : '<span class="pill bad">No date on file</span>'}</div>`; };
+    return `<div class="plgrp"><b>${esc(label)}</b> ${esc(vlabel(v))}${chipFor('Insurance', v.insurance_expiry)}${chipFor('Control technique (CT)', v.cof_expiry)}${chipFor('Road licence / tax', v.licence_expiry)}<div class="plrow"><span>Registration (carte grise)</span><span class="muted">check the paper copy</span></div></div>`;
+  }
+  function planPanelHTML(f, tr) {
+    const dr = drv(+f.driver_id), hv = veh(+f.vehicle_id);
+    const chipFor = (txt, iso) => { const t = timerCls(iso); return `<div class="plrow"><span>${esc(txt)}</span>${iso ? `<span class="pill ${t.cls}">${esc(fmtDate(iso))} · ${esc(t.txt)}</span>` : '<span class="pill bad">No date on file</span>'}</div>`; };
+    const trn = D.training.filter(t => dr && t.driver_id === dr.id);
+    return `<div class="plgrp"><b>Driver</b> ${dr ? esc(dr.name) + (dr.phone ? ' · ' + esc(dr.phone) : '') : '<span class="t-bad">None selected</span>'}${dr ? chipFor('Driving licence', dr.licence_expiry) + chipFor('Medical fitness', dr.medical_expiry) + trn.map(t => chipFor('Training: ' + t.title, t.next_due_date)).join('') : ''}</div>`
+      + docRows('Horse', hv) + tr.filter(Boolean).map(id => docRows('Trailer', veh(+id))).join('');
   }
   function nextRef() { const d = new Date(), p = `TRP-${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-`; let n = 1; while (D.dispatches.some(x => x.ref === p + String(n).padStart(2, '0'))) n++; return p + String(n).padStart(2, '0'); }
 

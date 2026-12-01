@@ -258,3 +258,6 @@ body.locked { overflow: hidden; }
 .pad button:active { background: var(--navy); color: #fff; }
 .pad button.pad-s { background: transparent; border-color: transparent; font-size: 14px; font-weight: 700; color: var(--mute); }
 @media (prefers-reduced-motion: reduce) { .dots.shake { animation: none; } }
+
+.plgrp { border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin: 6px 0; background: #fafbfd; }
+.plrow { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 4px 0; border-top: 1px dashed #e0e4ee; font-size: 14px; }
