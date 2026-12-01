@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fleet Asset Register</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14213d">
+<meta name="color-scheme" content="light">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <img src="icons/icon-192.png" alt="" width="38" height="38">
+    <div>
+      <div class="brand-name">Fleet Asset Register</div>
+      <div class="brand-sub" id="siteLine">Trucks · Light vehicles · Trailers</div>
+    </div>
+  </div>
+  <div class="top-actions">
+    <button class="btn ghost-light" id="installBtn" hidden>Install app</button>
+    <span class="net" id="netDot" title="Connection"></span>
+  </div>
+</header>
+
+<main id="app">
+  <!-- REGISTER -->
+  <section class="view" id="view-register">
+    <div id="banner"></div>
+    <div class="tiles" id="tiles"></div>
+    <div class="toolbar">
+      <input type="search" id="q" placeholder="Search GCF no, internal no, plate, description" aria-label="Search assets">
+      <select id="statusFilter" aria-label="Filter by status"></select>
+    </div>
+    <div class="chips" id="catChips"></div>
+    <div class="listbar">
+      <span id="countLine" class="muted"></span>
+      <span class="listbar-actions">
+        <button class="link" id="selAll">Select shown</button>
+        <button class="link" id="selNone">Clear selection</button>
+      </span>
+    </div>
+    <div id="list" class="list"></div>
+  </section>
+
+  <!-- ADD / EDIT -->
+  <section class="view" id="view-form" hidden>
+    <div class="sheet-head">
+      <h2 id="formTitle">Add asset</h2>
+      <button class="link" id="formCancel">Back to register</button>
+    </div>
+    <form id="form" autocomplete="off" novalidate>
+      <fieldset>
+        <legend>Identity</legend>
+        <div class="grid">
+          <label>Category
+            <select id="f-cat" data-f="cat"></select>
+          </label>
+          <label>GCF no
+            <input id="f-gcfNo" data-f="gcfNo" placeholder="GCF 91">
+          </label>
+          <label>Internal no
+            <input id="f-internalNo" data-f="internalNo" placeholder="LV 02 / TRU 03 / TRL 01">
+          </label>
+          <label>Plate
+            <input id="f-plate" data-f="plate" placeholder="9289AR/05">
+          </label>
+          <label class="span2">Description
+            <input id="f-description" data-f="description" placeholder="Toyota Hilux, Howo Sinotruk 371, side tipper trailer">
+          </label>
+          <label>Chassis / VIN
+            <input id="f-vin" data-f="vin">
+          </label>
+          <label>Site
+            <input id="f-site" data-f="site" placeholder="Malambwe">
+          </label>
+          <label>Driver / custodian
+            <input id="f-custodian" data-f="custodian">
+          </label>
+          <label>Odometer / hours
+            <input id="f-odo" data-f="odo" inputmode="numeric">
+          </label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Condition</legend>
+        <div class="grid">
+          <label>Status
+            <select id="f-status" data-f="status"></select>
+          </label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Control Technique</legend>
+        <div class="grid">
+          <label>Certificate no
+            <input id="f-ctNo" data-f="ctNo">
+          </label>
+          <label>Issue date
+            <input id="f-ctIssue" data-f="ctIssue" type="date">
+          </label>
+          <label>Expiry date
+            <input id="f-ctExpiry" data-f="ctExpiry" type="date">
+          </label>
+          <label>Document status
+            <select id="f-ctDoc" data-f="ctDoc"></select>
+          </label>
+          <label class="check"><input id="f-inFolder" data-f="inFolder" type="checkbox"> Copy in asset folder</label>
+          <label class="check"><input id="f-givenDriver" data-f="givenDriver" type="checkbox"> Copy given to vehicle / driver</label>
+        </div>
+        <div class="muted" id="ctHint"></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Fault finding checklist <button type="button" class="link" id="allOk">Mark all OK</button></legend>
+        <div id="checklist"></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Notes for the report</legend>
+        <label class="full">
+          <textarea id="f-notes" data-f="notes" rows="4" placeholder="Actions needed, parts required, who is following up"></textarea>
+        </label>
+      </fieldset>
+
+      <div class="form-actions">
+        <button type="button" class="btn danger" id="delBtn" hidden>Delete asset</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn" id="saveAdd">Save and add another</button>
+        <button type="submit" class="btn primary">Save asset</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- REPORT -->
+  <section class="view" id="view-report" hidden>
+    <div class="sheet-head">
+      <h2>Report</h2>
+      <span class="muted" id="repScope"></span>
+    </div>
+    <div class="panel report-controls">
+      <div class="grid">
+        <label class="span2">Report title
+          <input id="r-title" data-r="title">
+        </label>
+        <label>Company / client
+          <input id="r-company" data-r="company">
+        </label>
+        <label>Site
+          <input id="r-site" data-r="site">
+        </label>
+        <label>Report date
+          <input id="r-date" data-r="date" type="date">
+        </label>
+        <label>Prepared by
+          <input id="r-prepared" data-r="prepared">
+        </label>
+        <label class="span2">Remarks
+          <textarea id="r-remarks" data-r="remarks" rows="3" placeholder="General comments, priorities, support needed"></textarea>
+        </label>
+        <label class="check span2"><input id="r-all" data-r="all" type="checkbox"> Include a detail block for every asset, not only those with faults or notes</label>
+      </div>
+      <div class="actions">
+        <button class="btn primary" id="rPrint">Print or save as PDF</button>
+        <button class="btn" id="rWhats">Send on WhatsApp</button>
+        <button class="btn" id="rEmail">Email</button>
+        <button class="btn" id="rCopy">Copy text</button>
+        <button class="btn" id="rXlsx">Excel</button>
+        <button class="btn" id="rCsv">CSV</button>
+      </div>
+    </div>
+    <div id="reportDoc" class="rep"></div>
+  </section>
+
+  <!-- DATA -->
+  <section class="view" id="view-data" hidden>
+    <div class="sheet-head"><h2>Data and backup</h2></div>
+    <div class="panel">
+      <h3>Import your register</h3>
+      <p class="muted">Choose your Excel or CSV file. If the workbook has several sheets, you pick the one to import. Existing assets with the same GCF no, internal no or plate are updated.</p>
+      <label class="filebtn btn primary">Choose Excel or CSV
+        <input type="file" id="importFile" accept=".xlsx,.xls,.csv,.xlsm" hidden>
+      </label>
+    </div>
+    <div class="panel">
+      <h3>Export</h3>
+      <div class="actions">
+        <button class="btn" id="dXlsx">Export register to Excel</button>
+        <button class="btn" id="dCsv">Export register to CSV</button>
+      </div>
+    </div>
+    <div class="panel">
+      <h3>Backup and restore</h3>
+      <p class="muted">Records are stored on this device. Save a backup file before clearing browser data or changing phone.</p>
+      <div class="actions">
+        <button class="btn" id="bkSave">Save backup file</button>
+        <label class="filebtn btn">Restore backup
+          <input type="file" id="bkFile" accept=".json,application/json" hidden>
+        </label>
+      </div>
+    </div>
+    <div class="panel">
+      <h3>Reset</h3>
+      <p class="muted">Removes every asset from this device.</p>
+      <button class="btn danger" id="wipe">Delete all assets</button>
+    </div>
+    <div class="panel">
+      <h3>Install on your phone</h3>
+      <p class="muted">Open this page in Chrome, tap the menu, then Add to Home screen. It works offline after the first load.</p>
+    </div>
+  </section>
+</main>
+
+<nav class="tabs" aria-label="Main">
+  <button data-go="register" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h16"/></svg>Register</button>
+  <button data-go="form"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add asset</button>
+  <button data-go="report"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h8l4 4v14H7zM14 3v5h5M10 13h6M10 17h6"/></svg>Report</button>
+  <button data-go="data"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7c0-1.7 3.1-3 7-3s7 1.3 7 3-3.1 3-7 3-7-1.3-7-3zM5 7v10c0 1.7 3.1 3 7 3s7-1.3 7-3V7M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/></svg>Data</button>
+</nav>
+
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="modal" class="modal" hidden></div>
+
+<script src="xlsx.core.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

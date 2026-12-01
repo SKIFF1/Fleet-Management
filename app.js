@@ -1,0 +1,502 @@
+(() => {
+'use strict';
+
+/* ---------- constants ---------- */
+const LS_KEY = 'assetRegister.v2';
+const CATS = ['Truck', 'Light vehicle', 'Trailer'];
+const STATUSES = ['Not inspected', 'Operational', 'Running with defects', 'Grounded', 'Awaiting parts', 'In workshop', 'Standby'];
+const STATUS_CLASS = { 'Not inspected': 'mute', 'Operational': 'ok', 'Running with defects': 'warn', 'Grounded': 'bad', 'Awaiting parts': 'bad', 'In workshop': 'info', 'Standby': 'mute' };
+const DOC_STATUSES = ['', 'NOT FOUND - put on site list', 'Copy to distribute', 'OK'];
+
+const CHECKS = {
+  'Light vehicle': ['Engine oil and coolant levels', 'Brakes (pedal and handbrake)', 'Tyres and spare wheel', 'Lights and indicators', 'Steering and suspension', 'Windscreen, wipers and mirrors', 'Seat belts and horn', 'Battery and electrics', 'Leaks (fuel, oil, coolant)', 'Fire extinguisher and first aid kit', 'Warning triangle, jack and wheel spanner', 'Body damage'],
+  'Truck': ['Engine oil level', 'Coolant level and hoses', 'Air system and brake pressure', 'Brakes (service and park)', 'Tyres and wheel nuts', 'Lights, indicators and reflectors', 'Steering', 'Suspension and springs', 'Fifth wheel and coupling', 'Exhaust and turbo', 'Gearbox and clutch', 'Battery and alternator', 'Fuel system leaks', 'Cab, mirrors and wipers', 'Seat belts, horn and reverse alarm', 'Fire extinguisher', 'Tracker / GPS working'],
+  'Trailer': ['Kingpin and fifth wheel plate', 'Landing legs', 'Twist locks / container locks', 'Brakes and air lines (gladhands)', 'Brake drums and slack adjusters', 'Tyres and wheel nuts', 'Suspension and axles', 'Lights, reflectors and ABS cable', 'Chassis and cross members', 'Mudguards and marker boards', 'Spare wheel and carrier', 'Deck / floor condition']
+};
+
+/* Register read from the Control Technique sheet (GoCongo Malambwe fleet tasks, 1 Dec 2026).
+   [category, GCF no, internal no, description, plate, CT cert no, CT issue, CT expiry, in folder, given to driver, doc status, notes] */
+const NF = 'NOT FOUND - put on site list';
+const CTI = '2026-11-06', CTE = '2027-05-05';
+const SEED = [
+  ['Truck', 'GC 03', 'TRU 03', 'Howo Sinotruk 371', '9275AQ/05', '', '', '', 0, 0, NF, ''],
+  ['Truck', 'GC 05', 'TRU 04', 'Howo Sinotruk 371', '9581AN/05', '', '', '', 0, 0, NF, ''],
+  ['Light vehicle', 'GVR 07', 'LV 04', 'Toyota Hilux', '9872AL/05', '', '', '', 0, 0, NF, ''],
+  ['Truck', 'GC 20', 'TRU 05', 'Howo Sinotruk 371', '0983AT/05', '', '', '', 0, 0, NF, ''],
+  ['Truck', 'GCF 20', 'TRU 01', 'Howo Sinotruk 371', '7501AA/14', '', '', '', 0, 0, NF, ''],
+  ['Truck', 'GCF 21', 'TRU 02', 'Howo Sinotruk 371', '', '', '', '', 0, 0, NF, ''],
+  ['Light vehicle', 'GCF 26', 'LV 01', 'Toyota Landcruiser', '0048AL/05', '', '', '', 0, 0, NF, ''],
+  ['Truck', 'GCF 71', 'TRU 07', 'Tata LPT2523', '0424AL/05', '', '', '', 0, 0, NF, ''],
+  ['Truck', 'GCF 79', 'TRU 06', 'Howo Sinotruk 336', '0982AT/05', '', '', '', 0, 0, NF, ''],
+  ['Light vehicle', 'GCF 91', 'LV 02', 'Toyota Hilux', '9289AR/05', 'HK335594', CTI, CTE, 1, 0, 'Copy to distribute', ''],
+  ['Light vehicle', 'GCF 92', 'LV 03', 'Toyota Hilux', '3522AK/05', 'HK335610', CTI, CTE, 1, 0, 'Copy to distribute', ''],
+  ['Light vehicle', 'GCF 93', 'LV 06', 'Toyota Landcruiser', '3950AR/05', 'HK335611', CTI, CTE, 1, 1, 'OK', 'ASSET IN WORKSHOP'],
+  ['Light vehicle', 'GCF 95', 'LV 05', 'Mahindra Scorpio', '2917AB/14', '', '', '', 0, 0, NF, ''],
+  ['Light vehicle', 'GCF 97', 'LV 07', 'Toyota Landcruiser', '0551AE/05', 'HK335589', CTI, CTE, 1, 0, 'Copy to distribute', ''],
+  ['Light vehicle', 'GCF 122', 'LV 08', 'Mahindra Scorpio', '1678AV/05', '', '', '', 0, 0, NF, ''],
+  ['Truck', 'GCF 149', 'TRU 08', 'Howo Sinotruk 400', '8874AB/14', '', '', '', 0, 0, NF, ''],
+  ['Truck', 'GCF 155', 'TRU 09', 'Howo Sinotruk 400', '9381AB/04', '', '', '', 0, 0, NF, ''],
+  ['Light vehicle', 'GCF 205', 'LV 09', 'Mahindra Scorpio', '9929AX/05', '', '', '', 0, 0, NF, ''],
+  ['Truck', 'GCF 213', 'TRU 10', 'Howo Sinotruk 400', '4776AY/05', '', '', '', 0, 0, NF, ''],
+  ['Truck', 'GCF 214', 'TRU 11', 'Howo Sinotruk 400', '4685AY/05', '', '', '', 0, 0, NF, ''],
+  ['Light vehicle', 'GCF 225', 'LV 18', 'Toyota Landcruiser', '', '', '', '', 0, 0, NF, ''],
+  ['Truck', 'GCF 231', 'TRU 16', 'Howo Sinotruk 400', '1830AY/05', '', '', '', 0, 0, NF, ''],
+  ['Truck', 'GCF 232', 'TRU 17', 'Howo Sinotruk 400', '1832AY/05', '', '', '', 0, 0, NF, ''],
+  ['Truck', 'GCF 280', 'TRU 20', 'Howo Sinotruk TX 371', '9870AY/05', '', '', '', 0, 0, NF, ''],
+  ['Light vehicle', 'GCF 284', 'LV 11', 'Hilux', '9009Y/05', '', '', '', 0, 0, NF, 'No certificate'],
+  ['Light vehicle', 'GCF 285', 'LV 12', 'Hilux', '9899AY/05', '', '', '', 0, 0, NF, ''],
+  ['Light vehicle', 'GCF 287', 'LV 14', 'Hilux', '3781AY/05', '', '', '', 0, 0, NF, ''],
+  ['Light vehicle', 'GCF 288', 'LV 15', 'Hilux', '9971AY/05', '', '', '', 0, 0, NF, ''],
+  ['Light vehicle', 'GCF 290', 'LV 17', 'Hilux', '3978AY/05', '', '', '', 0, 0, NF, ''],
+  ['Truck', 'GCF 319', 'TRU 18', 'Howo Sinotruk TX 371', '', '', '', '', 0, 0, NF, ''],
+  ['Light vehicle', 'GCF 334', '', 'Blue Surf', '9315AT/05', '', '', '', 0, 0, NF, ''],
+  ['Light vehicle', 'GCF 335', '', 'Black Surf', '3141AA/24', '', '', '', 0, 0, NF, ''],
+  ['Light vehicle', '', '', 'Toyota Land Cruiser', '6996AF/05', 'HK335587', CTI, CTE, 1, 0, 'Copy to distribute', 'not on initial list']
+];
+
+/* ---------- helpers ---------- */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const fmtDate = iso => { if (!iso) return ''; const [y, m, d] = iso.split('-'); return `${d}-${MONTHS[+m - 1]}-${y}`; };
+const daysTo = iso => { if (!iso) return null; const t = new Date(todayISO() + 'T00:00:00'), e = new Date(iso + 'T00:00:00'); return Math.round((e - t) / 864e5); };
+const idLabel = a => [a.gcfNo, a.internalNo].filter(Boolean).join(' · ') || a.plate || 'Unnamed asset';
+
+let toastTimer;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2600); }
+
+function download(name, blob) {
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 500);
+}
+
+/* ---------- state ---------- */
+function seedAssets() {
+  return SEED.map(r => ({
+    id: uid(), cat: r[0], gcfNo: r[1], internalNo: r[2], description: r[3], plate: r[4], vin: '', site: 'Malambwe', custodian: '', odo: '',
+    status: r[11] === 'ASSET IN WORKSHOP' ? 'In workshop' : 'Not inspected',
+    ctNo: r[5], ctIssue: r[6], ctExpiry: r[7], ctDoc: r[10], inFolder: !!r[8], givenDriver: !!r[9], notes: r[11], checks: {}, updated: ''
+  }));
+}
+function blank() {
+  return { id: uid(), cat: 'Truck', gcfNo: '', internalNo: '', description: '', plate: '', vin: '', site: S.settings.site || '', custodian: '', odo: '', status: 'Not inspected', ctNo: '', ctIssue: '', ctExpiry: '', ctDoc: '', inFolder: false, givenDriver: false, notes: '', checks: {}, updated: '' };
+}
+let S;
+function load() {
+  try { const r = JSON.parse(localStorage.getItem(LS_KEY)); if (r && Array.isArray(r.assets)) return r; } catch (e) { /* ignore */ }
+  return null;
+}
+function save() { try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) { toast('Could not save on this device. Free up storage.'); } }
+S = load() || { assets: seedAssets(), sel: [], banner: true, settings: { site: 'Malambwe', company: 'GoCongo', title: 'Fleet Asset Register Report', prepared: '', remarks: '', all: false } };
+S.settings = Object.assign({ site: 'Malambwe', company: '', title: 'Fleet Asset Register Report', prepared: '', remarks: '', all: false }, S.settings || {});
+S.sel = S.sel || [];
+if (!load()) save();
+
+const faultsOf = a => Object.entries(a.checks || {}).filter(([, v]) => v.s === 'fault').map(([k, v]) => ({ item: k, note: v.n || '' }));
+function ctState(a) {
+  const d = daysTo(a.ctExpiry);
+  if (d === null) return { k: 'none', cls: 'bad', txt: 'No CT on file', d };
+  if (d < 0) return { k: 'expired', cls: 'bad', txt: `CT expired ${-d} d ago`, d };
+  if (d <= 30) return { k: 'soon', cls: 'warn', txt: `CT expires in ${d} d`, d };
+  return { k: 'valid', cls: 'ok', txt: `CT valid ${d} d`, d };
+}
+
+/* ---------- navigation ---------- */
+let current = 'register';
+function go(view) {
+  current = view;
+  $$('.view').forEach(v => v.hidden = v.id !== 'view-' + view);
+  $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.go === view));
+  if (view === 'register') renderRegister();
+  if (view === 'report') renderReport();
+  if (view === 'form' && !draft) openForm(null);
+  window.scrollTo(0, 0);
+}
+$$('.tabs button').forEach(b => b.addEventListener('click', () => {
+  if (b.dataset.go === 'form') draft = null;
+  go(b.dataset.go);
+}));
+
+/* ---------- register ---------- */
+const ui = { cat: 'All', status: 'All', q: '' };
+function filtered() {
+  const q = ui.q.trim().toLowerCase();
+  return S.assets.filter(a => {
+    if (ui.cat !== 'All' && a.cat !== ui.cat) return false;
+    if (ui.status === '__faults') { if (!faultsOf(a).length) return false; }
+    else if (ui.status === '__ct') { if (!['none', 'expired', 'soon'].includes(ctState(a).k)) return false; }
+    else if (ui.status !== 'All' && a.status !== ui.status) return false;
+    if (q && ![a.gcfNo, a.internalNo, a.plate, a.description, a.custodian, a.notes].join(' ').toLowerCase().includes(q)) return false;
+    return true;
+  }).sort((a, b) => CATS.indexOf(a.cat) - CATS.indexOf(b.cat) || (a.internalNo || a.gcfNo).localeCompare(b.internalNo || b.gcfNo, undefined, { numeric: true }));
+}
+
+function renderRegister() {
+  $('#siteLine').textContent = [S.settings.company, S.settings.site].filter(Boolean).join(' · ') || 'Trucks · Light vehicles · Trailers';
+  $('#banner').innerHTML = S.banner ? `<div class="banner"><span>Loaded ${SEED.length} vehicles from your Control Technique sheet. Check plates against the originals, or use Data, Import to load your own file.</span><button class="link" id="bannerClose">Dismiss</button></div>` : '';
+  const bc = $('#bannerClose'); if (bc) bc.onclick = () => { S.banner = false; save(); renderRegister(); };
+
+  const A = S.assets;
+  const ok = A.filter(a => a.status === 'Operational').length;
+  const down = A.filter(a => ['Grounded', 'Awaiting parts', 'In workshop'].includes(a.status)).length;
+  const faults = A.reduce((n, a) => n + faultsOf(a).length, 0);
+  const ctBad = A.filter(a => ['none', 'expired', 'soon'].includes(ctState(a).k)).length;
+  $('#tiles').innerHTML = [
+    ['', A.length, 'Assets'], ['good', ok, 'Operational'], ['bad', down, 'Down or in workshop'], ['warn', faults, 'Open faults'], ['bad', ctBad, 'CT missing or due']
+  ].map(t => `<div class="tile ${t[0]}"><b>${t[1]}</b><span>${t[2]}</span></div>`).join('');
+
+  $('#catChips').innerHTML = ['All', ...CATS].map(c => {
+    const n = c === 'All' ? A.length : A.filter(a => a.cat === c).length;
+    return `<button class="chip ${ui.cat === c ? 'on' : ''}" data-cat="${c}">${c} (${n})</button>`;
+  }).join('');
+  $$('#catChips .chip').forEach(b => b.onclick = () => { ui.cat = b.dataset.cat; renderRegister(); });
+
+  const sf = $('#statusFilter');
+  sf.innerHTML = [['All', 'All statuses'], ...STATUSES.map(s => [s, s]), ['__faults', 'Has open faults'], ['__ct', 'CT missing, expired or due']]
+    .map(([v, l]) => `<option value="${esc(v)}" ${ui.status === v ? 'selected' : ''}>${esc(l)}</option>`).join('');
+
+  const list = filtered();
+  $('#countLine').textContent = `${list.length} shown · ${S.sel.length} selected for report`;
+  $('#list').innerHTML = list.length ? list.map(cardHTML).join('') : `<div class="empty">No assets match. Tap Add asset to register one.</div>`;
+}
+function cardHTML(a) {
+  const f = faultsOf(a).length, ct = ctState(a), cls = STATUS_CLASS[a.status] || 'mute';
+  return `<div class="card s-${cls}">
+    <div class="pick"><input type="checkbox" data-pick="${a.id}" ${S.sel.includes(a.id) ? 'checked' : ''} aria-label="Include ${esc(idLabel(a))} in report"></div>
+    <button class="card-body" data-edit="${a.id}">
+      <span class="card-title"><b>${esc(idLabel(a))}</b>${a.plate ? `<span class="plate">${esc(a.plate)}</span>` : ''}</span>
+      <span class="card-desc">${esc(a.cat)}${a.description ? ' · ' + esc(a.description) : ''}</span>
+      <span class="badges">
+        <span class="pill ${cls}">${esc(a.status)}</span>
+        <span class="pill ${ct.cls}">${esc(ct.txt)}</span>
+        ${f ? `<span class="pill bad">${f} fault${f > 1 ? 's' : ''}</span>` : ''}
+      </span>
+    </button></div>`;
+}
+$('#q').addEventListener('input', e => { ui.q = e.target.value; const keep = e.target.selectionStart; renderRegister(); const q = $('#q'); q.focus(); q.setSelectionRange(keep, keep); });
+$('#statusFilter').addEventListener('change', e => { ui.status = e.target.value; renderRegister(); });
+$('#list').addEventListener('click', e => {
+  const ed = e.target.closest('[data-edit]'); if (ed) { openForm(ed.dataset.edit); return; }
+});
+$('#list').addEventListener('change', e => {
+  const p = e.target.dataset.pick; if (!p) return;
+  S.sel = e.target.checked ? [...new Set([...S.sel, p])] : S.sel.filter(x => x !== p);
+  save(); $('#countLine').textContent = `${filtered().length} shown · ${S.sel.length} selected for report`;
+});
+$('#selAll').onclick = () => { S.sel = [...new Set([...S.sel, ...filtered().map(a => a.id)])]; save(); renderRegister(); };
+$('#selNone').onclick = () => { S.sel = []; save(); renderRegister(); };
+
+/* ---------- add / edit ---------- */
+let draft = null, editing = false;
+function fillSelect(el, opts, val) { el.innerHTML = opts.map(o => `<option value="${esc(o)}" ${o === val ? 'selected' : ''}>${esc(o || 'Not set')}</option>`).join(''); }
+
+function openForm(id) {
+  const ex = id && S.assets.find(a => a.id === id);
+  editing = !!ex;
+  draft = ex ? JSON.parse(JSON.stringify(ex)) : blank();
+  current = 'form';
+  $$('.view').forEach(v => v.hidden = v.id !== 'view-form');
+  $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.go === 'form'));
+  $('#formTitle').textContent = editing ? 'Edit ' + idLabel(draft) : 'Add asset';
+  $('#delBtn').hidden = !editing;
+  $('#saveAdd').hidden = editing;
+  fillSelect($('#f-cat'), CATS, draft.cat);
+  fillSelect($('#f-status'), STATUSES, draft.status);
+  fillSelect($('#f-ctDoc'), [...new Set([...DOC_STATUSES, draft.ctDoc])], draft.ctDoc);
+  $$('#form [data-f]').forEach(el => {
+    if (el.tagName === 'SELECT') return;
+    if (el.type === 'checkbox') el.checked = !!draft[el.dataset.f]; else el.value = draft[el.dataset.f] ?? '';
+  });
+  renderChecklist(); ctHint();
+  window.scrollTo(0, 0);
+}
+function ctHint() {
+  const c = ctState(draft);
+  $('#ctHint').innerHTML = draft.ctExpiry ? `<span class="pill ${c.cls}">${esc(c.txt)}</span>` : 'No expiry date entered.';
+}
+function renderChecklist() {
+  const items = CHECKS[draft.cat] || [];
+  $('#checklist').innerHTML = items.map(k => {
+    const v = draft.checks[k] || {}, s = v.s || '';
+    return `<div class="chk" data-k="${esc(k)}"><span>${esc(k)}</span>
+      <div class="seg" role="group" aria-label="${esc(k)}">
+        <button type="button" data-s="ok" class="ok ${s === 'ok' ? 'on' : ''}">OK</button>
+        <button type="button" data-s="fault" class="fault ${s === 'fault' ? 'on' : ''}">Fault</button>
+        <button type="button" data-s="na" class="na ${s === 'na' ? 'on' : ''}">N/A</button>
+      </div>
+      ${s === 'fault' ? `<input class="fnote" data-fn placeholder="Describe the fault" value="${esc(v.n || '')}">` : ''}</div>`;
+  }).join('');
+}
+$('#checklist').addEventListener('click', e => {
+  const b = e.target.closest('[data-s]'); if (!b) return;
+  const k = b.closest('.chk').dataset.k, cur = draft.checks[k] || {};
+  if (cur.s === b.dataset.s) delete draft.checks[k]; else draft.checks[k] = { s: b.dataset.s, n: cur.n || '' };
+  renderChecklist();
+});
+$('#checklist').addEventListener('input', e => {
+  if (!e.target.matches('[data-fn]')) return;
+  const k = e.target.closest('.chk').dataset.k; if (draft.checks[k]) draft.checks[k].n = e.target.value;
+});
+$('#allOk').onclick = () => { (CHECKS[draft.cat] || []).forEach(k => { if (!draft.checks[k]) draft.checks[k] = { s: 'ok', n: '' }; }); renderChecklist(); };
+$('#form').addEventListener('input', e => {
+  const f = e.target.dataset.f; if (!f) return;
+  draft[f] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+  if (f === 'ctExpiry') ctHint();
+});
+$('#form').addEventListener('change', e => {
+  if (e.target.id === 'f-cat') { draft.cat = e.target.value; draft.checks = {}; renderChecklist(); }
+});
+
+function commit() {
+  if (!(draft.gcfNo || draft.internalNo || draft.plate || draft.description)) { toast('Enter a GCF no, internal no, plate or description.'); return false; }
+  if (faultsOf(draft).length && ['Operational', 'Not inspected'].includes(draft.status)) { draft.status = 'Running with defects'; toast('Status set to Running with defects because faults are logged.'); }
+  draft.updated = new Date().toISOString();
+  const i = S.assets.findIndex(a => a.id === draft.id);
+  if (i >= 0) S.assets[i] = draft; else S.assets.push(draft);
+  save(); return true;
+}
+$('#form').addEventListener('submit', e => { e.preventDefault(); if (commit()) { toast('Asset saved'); draft = null; go('register'); } });
+$('#saveAdd').onclick = () => { if (commit()) { toast('Saved. Add the next one.'); openForm(null); } };
+$('#formCancel').onclick = () => { draft = null; go('register'); };
+$('#delBtn').onclick = () => {
+  if (!confirm('Delete ' + idLabel(draft) + '? This cannot be undone.')) return;
+  S.assets = S.assets.filter(a => a.id !== draft.id); S.sel = S.sel.filter(x => x !== draft.id); save(); draft = null; toast('Asset deleted'); go('register');
+};
+
+/* ---------- report ---------- */
+function reportAssets() {
+  const base = S.sel.length ? S.assets.filter(a => S.sel.includes(a.id)) : S.assets;
+  return base.slice().sort((a, b) => CATS.indexOf(a.cat) - CATS.indexOf(b.cat) || (a.internalNo || a.gcfNo).localeCompare(b.internalNo || b.gcfNo, undefined, { numeric: true }));
+}
+function repMeta() {
+  const s = S.settings;
+  return { title: s.title || 'Fleet Asset Register Report', company: s.company, site: s.site, date: s.date || todayISO(), prepared: s.prepared, remarks: s.remarks, all: !!s.all };
+}
+function renderReport() {
+  const m = repMeta();
+  $$('[data-r]').forEach(el => { const k = el.dataset.r; if (el.type === 'checkbox') el.checked = !!S.settings[k]; else if (document.activeElement !== el) el.value = k === 'date' ? m.date : (S.settings[k] || ''); });
+  $('#repScope').textContent = S.sel.length ? `${S.sel.length} selected assets` : `All ${S.assets.length} assets`;
+  $('#reportDoc').innerHTML = reportHTML();
+}
+$$('[data-r]').forEach(el => el.addEventListener('input', () => {
+  S.settings[el.dataset.r] = el.type === 'checkbox' ? el.checked : el.value; save();
+  $('#reportDoc').innerHTML = reportHTML();
+}));
+
+function summary(list) {
+  const c = { total: list.length, ok: 0, def: 0, down: 0, faults: 0, ctBad: 0 };
+  list.forEach(a => {
+    if (a.status === 'Operational' || a.status === 'Standby') c.ok++;
+    else if (a.status === 'Running with defects') c.def++;
+    else if (['Grounded', 'Awaiting parts', 'In workshop'].includes(a.status)) c.down++;
+    c.faults += faultsOf(a).length;
+    if (['none', 'expired'].includes(ctState(a).k)) c.ctBad++;
+  });
+  return c;
+}
+function reportHTML() {
+  const m = repMeta(), list = reportAssets(), sm = summary(list);
+  const notInsp = list.filter(a => a.status === 'Not inspected').length;
+  const byCat = CATS.map(cat => { const l = list.filter(a => a.cat === cat); return l.length ? { cat, n: l.length, s: summary(l), ni: l.filter(a => a.status === 'Not inspected').length } : null; }).filter(Boolean);
+  const detail = list.filter(a => m.all || faultsOf(a).length || (a.notes || '').trim());
+  const ctCell = a => { const c = ctState(a); return `<span class="t-${c.cls === 'ok' ? 'ok' : c.cls}">${a.ctExpiry ? esc(fmtDate(a.ctExpiry)) + ' (' + (c.d < 0 ? 'expired' : c.d + ' d') + ')' : 'None'}</span>`; };
+
+  return `
+  <div class="rep-head">
+    ${m.company ? `<div class="rep-co">${esc(m.company)}</div>` : ''}
+    <h1>${esc(m.title)}</h1>
+    <div class="rep-meta">${m.site ? `<span>Site: ${esc(m.site)}</span>` : ''}<span>Date: ${esc(fmtDate(m.date))}</span>${m.prepared ? `<span>Prepared by: ${esc(m.prepared)}</span>` : ''}</div>
+  </div>
+  <h4>Summary</h4>
+  <div class="sumgrid">
+    <div><b>${sm.total}</b><span>Assets in report</span></div>
+    <div><b>${sm.ok}</b><span>Operational</span></div>
+    <div><b>${sm.def + sm.down}</b><span>Defects or down</span></div>
+    <div><b>${sm.faults}</b><span>Open faults</span></div>
+    <div><b>${sm.ctBad}</b><span>CT missing or expired</span></div>
+  </div>
+  ${byCat.length ? `<table style="margin-top:10px"><thead><tr><th>Category</th><th>Total</th><th>Operational</th><th>Running with defects</th><th>Down</th><th>Not inspected</th><th>Open faults</th></tr></thead><tbody>
+    ${byCat.map(r => `<tr><td>${esc(r.cat)}</td><td>${r.n}</td><td>${r.s.ok}</td><td>${r.s.def}</td><td>${r.s.down}</td><td>${r.ni}</td><td>${r.s.faults}</td></tr>`).join('')}
+  </tbody></table>` : ''}
+  <h4>Asset register</h4>
+  ${list.length ? `<table><thead><tr><th>GCF no</th><th>Internal</th><th>Plate</th><th>Description</th><th>Category</th><th>Status</th><th>CT expiry</th><th>Faults</th></tr></thead><tbody>
+    ${list.map(a => { const f = faultsOf(a).length; return `<tr><td>${esc(a.gcfNo)}</td><td>${esc(a.internalNo)}</td><td>${esc(a.plate)}</td><td>${esc(a.description)}</td><td>${esc(a.cat)}</td><td>${esc(a.status)}</td><td>${ctCell(a)}</td><td>${f ? `<span class="t-bad">${f}</span>` : '0'}</td></tr>`; }).join('')}
+  </tbody></table>` : '<p class="muted">No assets in the register yet.</p>'}
+  ${detail.length ? `<h4>Faults and notes</h4>` + detail.map(a => {
+    const fs = faultsOf(a), cls = STATUS_CLASS[a.status] || 'mute';
+    return `<div class="blk">
+      <div class="blk-h"><b>${esc(idLabel(a))}</b>${a.plate ? `<span>${esc(a.plate)}</span>` : ''}<span>${esc(a.description)}</span><span class="pill ${cls}">${esc(a.status)}</span></div>
+      ${fs.length ? `<ul>${fs.map(f => `<li><b>${esc(f.item)}</b>${f.note ? ': ' + esc(f.note) : ''}</li>`).join('')}</ul>` : ''}
+      ${(a.notes || '').trim() ? `<div>${esc(a.notes).replace(/\n/g, '<br>')}</div>` : ''}
+      ${!fs.length && !(a.notes || '').trim() ? '<div class="muted">No faults or notes recorded.</div>' : ''}
+    </div>`;
+  }).join('') : ''}
+  ${(m.remarks || '').trim() ? `<h4>Remarks</h4><p>${esc(m.remarks).replace(/\n/g, '<br>')}</p>` : ''}
+  <div class="sign"><div>Prepared by (name and signature)</div><div>Received by (name and signature)</div></div>
+  <div class="foot">${notInsp ? `${notInsp} asset${notInsp > 1 ? 's have' : ' has'} not been inspected yet. ` : ''}Generated ${esc(fmtDate(todayISO()))}.</div>`;
+}
+
+function reportText() {
+  const m = repMeta(), list = reportAssets(), sm = summary(list);
+  const L = [];
+  L.push(`*${m.title}*`);
+  L.push([m.company, m.site, fmtDate(m.date)].filter(Boolean).join(' | '));
+  if (m.prepared) L.push('Prepared by: ' + m.prepared);
+  L.push('');
+  L.push(`Assets: ${sm.total} | Operational: ${sm.ok} | Defects/down: ${sm.def + sm.down} | Open faults: ${sm.faults} | CT missing/expired: ${sm.ctBad}`);
+  L.push('');
+  CATS.forEach(cat => {
+    const l = list.filter(a => a.cat === cat); if (!l.length) return;
+    L.push(`*${cat} (${l.length})*`);
+    l.forEach(a => { const f = faultsOf(a); L.push(`- ${idLabel(a)}${a.plate ? ' ' + a.plate : ''}${a.description ? ' ' + a.description : ''}: ${a.status}${f.length ? ', ' + f.length + ' fault(s)' : ''}${a.ctExpiry ? ', CT ' + fmtDate(a.ctExpiry) : ', no CT'}`); });
+    L.push('');
+  });
+  const withF = list.filter(a => faultsOf(a).length || (a.notes || '').trim());
+  if (withF.length) {
+    L.push('*Faults and notes*');
+    withF.forEach(a => {
+      L.push(idLabel(a) + (a.plate ? ' ' + a.plate : ''));
+      faultsOf(a).forEach(f => L.push(`  • ${f.item}${f.note ? ': ' + f.note : ''}`));
+      if ((a.notes || '').trim()) L.push('  Note: ' + a.notes.trim());
+    });
+    L.push('');
+  }
+  if ((m.remarks || '').trim()) { L.push('*Remarks*'); L.push(m.remarks.trim()); }
+  return L.join('\n');
+}
+
+$('#rPrint').onclick = () => window.print();
+$('#rWhats').onclick = async () => {
+  const text = reportText();
+  window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+};
+$('#rEmail').onclick = () => { location.href = 'mailto:?subject=' + encodeURIComponent(repMeta().title) + '&body=' + encodeURIComponent(reportText().replace(/\*/g, '')); };
+$('#rCopy').onclick = async () => { try { await navigator.clipboard.writeText(reportText()); toast('Report text copied'); } catch (e) { toast('Copy failed. Select the report and copy manually.'); } };
+$('#rXlsx').onclick = () => exportXlsx(reportAssets(), 'Asset-Report');
+$('#rCsv').onclick = () => exportCsv(reportAssets(), 'Asset-Report');
+
+/* ---------- export ---------- */
+function rows(list) {
+  return list.map(a => ({
+    'Category': a.cat, 'GCF No': a.gcfNo, 'Internal No': a.internalNo, 'Description': a.description, 'Plate': a.plate, 'Chassis / VIN': a.vin,
+    'Site': a.site, 'Driver / custodian': a.custodian, 'Odometer / hours': a.odo, 'Status': a.status,
+    'CT certificate no': a.ctNo, 'CT issue date': a.ctIssue, 'CT expiry date': a.ctExpiry, 'Days to expiry': daysTo(a.ctExpiry) ?? '',
+    'Copy in asset folder': a.inFolder ? 'Yes' : '', 'Copy given to vehicle / driver': a.givenDriver ? 'Yes' : '', 'CT document status': a.ctDoc,
+    'Open faults': faultsOf(a).length, 'Faults': faultsOf(a).map(f => f.item + (f.note ? ': ' + f.note : '')).join('; '), 'Notes': a.notes
+  }));
+}
+function exportXlsx(list, name) {
+  if (!window.XLSX) return exportCsv(list, name);
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.json_to_sheet(rows(list)); ws['!cols'] = Object.keys(rows(list)[0] || { a: 1 }).map(k => ({ wch: Math.max(12, Math.min(40, k.length + 4)) }));
+  XLSX.utils.book_append_sheet(wb, ws, 'Register');
+  const fl = []; list.forEach(a => faultsOf(a).forEach(f => fl.push({ 'GCF No': a.gcfNo, 'Internal No': a.internalNo, 'Plate': a.plate, 'Description': a.description, 'Checklist item': f.item, 'Fault detail': f.note })));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(fl.length ? fl : [{ 'Note': 'No open faults' }]), 'Open faults');
+  const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  download(`${name}-${todayISO()}.xlsx`, new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+}
+function exportCsv(list, name) {
+  const r = rows(list); if (!r.length) return toast('Nothing to export');
+  const keys = Object.keys(r[0]), q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const csv = '﻿' + [keys.map(q).join(','), ...r.map(o => keys.map(k => q(o[k])).join(','))].join('\r\n');
+  download(`${name}-${todayISO()}.csv`, new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+}
+$('#dXlsx').onclick = () => exportXlsx(S.assets, 'Asset-Register');
+$('#dCsv').onclick = () => exportCsv(S.assets, 'Asset-Register');
+
+/* ---------- backup ---------- */
+$('#bkSave').onclick = () => download(`asset-register-backup-${todayISO()}.json`, new Blob([JSON.stringify(S)], { type: 'application/json' }));
+$('#bkFile').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try { const d = JSON.parse(await f.text()); if (!Array.isArray(d.assets)) throw 0; S = Object.assign(S, d); save(); toast(`Restored ${S.assets.length} assets`); go('register'); }
+  catch (err) { toast('That file is not a valid backup.'); }
+});
+$('#wipe').onclick = () => { if (confirm('Delete every asset on this device?') && confirm('Really delete all assets? Save a backup first if unsure.')) { S.assets = []; S.sel = []; S.banner = false; save(); toast('All assets deleted'); go('register'); } };
+
+/* ---------- import ---------- */
+function mapHeader(h) {
+  const n = String(h || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!n) return null;
+  if (n.startsWith('ctcert') || n === 'ctno' || n === 'certificateno') return 'ctNo';
+  if (n.startsWith('issue')) return 'ctIssue';
+  if (n.startsWith('expiry') || n.startsWith('expiration')) return 'ctExpiry';
+  if (n.startsWith('copyinasset')) return 'inFolder';
+  if (n.startsWith('copygiven')) return 'givenDriver';
+  if (n.startsWith('gcf') || n === 'fleetno' || n === 'assetno' || n === 'fleet') return 'gcfNo';
+  if (n.startsWith('internal') || n === 'unitno') return 'internalNo';
+  if (n.startsWith('desc') || n === 'vehicle' || n === 'makemodel' || n === 'model') return 'description';
+  if (n.startsWith('plate') || n.startsWith('reg')) return 'plate';
+  if (n === 'category' || n === 'type' || n === 'class') return 'cat';
+  if (n === 'status') return 'ctDoc';
+  if (n.startsWith('action') || n.startsWith('note') || n === 'remarks' || n === 'comments') return 'notes';
+  if (n.startsWith('vin') || n.startsWith('chassis')) return 'vin';
+  if (n === 'site' || n === 'location') return 'site';
+  if (n.startsWith('driver') || n.startsWith('custodian')) return 'custodian';
+  if (n.startsWith('odo') || n.startsWith('km') || n.startsWith('hours')) return 'odo';
+  return null;
+}
+function toISO(v) {
+  if (v === '' || v == null) return '';
+  let d;
+  if (v instanceof Date) d = new Date(v.getTime() + 12 * 3600e3);
+  else { const t = Date.parse(String(v)); if (isNaN(t)) return ''; d = new Date(t + 12 * 3600e3 - new Date(t).getTimezoneOffset() * 0); }
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function guessCat(raw, desc) {
+  const t = (String(raw) + ' ' + String(desc)).toLowerCase();
+  if (/trail|semi|flatbed|lowbed|tanker/.test(t)) return 'Trailer';
+  if (/truck|horse|tipper|tractor|howo|sinotruk|lpt|scania|fuso|man |volvo fh/.test(t) && !/light/.test(String(raw).toLowerCase())) return 'Truck';
+  return 'Light vehicle';
+}
+const keyOf = a => (a.gcfNo || a.internalNo || a.plate || '').toLowerCase().replace(/\s+/g, '');
+
+function importSheet(ws) {
+  const grid = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '', cellDates: true });
+  let hi = grid.findIndex((r, i) => i < 15 && r.filter(c => mapHeader(c)).length >= 3);
+  if (hi < 0) { toast('Could not find a header row with columns like GCF No, Plate, Description.'); return; }
+  const map = grid[hi].map(mapHeader);
+  let added = 0, updated = 0;
+  grid.slice(hi + 1).forEach(r => {
+    const o = {}; map.forEach((k, i) => { if (k && o[k] === undefined && r[i] !== '' && r[i] != null) o[k] = r[i]; });
+    if (!(o.gcfNo || o.internalNo || o.plate || o.description)) return;
+    if (typeof o.gcfNo === 'number' && !o.internalNo && !o.plate && !o.description) return;
+    const a = blank();
+    ['gcfNo', 'internalNo', 'description', 'plate', 'vin', 'site', 'custodian', 'odo', 'ctNo', 'ctDoc', 'notes'].forEach(k => { if (o[k] != null) a[k] = String(o[k]).trim(); });
+    a.ctIssue = toISO(o.ctIssue); a.ctExpiry = toISO(o.ctExpiry);
+    a.inFolder = /^y/i.test(String(o.inFolder || '')); a.givenDriver = /^y/i.test(String(o.givenDriver || ''));
+    a.cat = o.cat ? (/trail/i.test(o.cat) ? 'Trailer' : /truck|horse/i.test(o.cat) ? 'Truck' : /light|lv|pickup|suv/i.test(o.cat) ? 'Light vehicle' : guessCat(o.cat, a.description)) : guessCat('', a.description);
+    if (/workshop/i.test(a.notes)) a.status = 'In workshop';
+    const ex = S.assets.find(x => keyOf(x) && keyOf(x) === keyOf(a));
+    if (ex) { Object.keys(a).forEach(k => { if (!['id', 'checks', 'status'].includes(k) && a[k] !== '' && a[k] !== false) ex[k] = a[k]; }); updated++; }
+    else { S.assets.push(a); added++; }
+  });
+  S.banner = false; save(); closeModal(); toast(`Imported: ${added} added, ${updated} updated`); go('register');
+}
+function closeModal() { $('#modal').hidden = true; $('#modal').innerHTML = ''; }
+$('#importFile').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  if (!window.XLSX) return toast('Import library not loaded. Reload the app.');
+  try {
+    const wb = XLSX.read(await f.arrayBuffer(), { type: 'array', cellDates: true });
+    if (wb.SheetNames.length === 1) return importSheet(wb.Sheets[wb.SheetNames[0]]);
+    const m = $('#modal'); m.hidden = false;
+    m.innerHTML = `<div class="box"><h3>Which sheet do you want to import?</h3>${wb.SheetNames.map((n, i) => `<button class="btn" data-sh="${i}">${esc(n)}</button>`).join('')}<button class="link" id="mClose">Cancel</button></div>`;
+    m.onclick = ev => { const b = ev.target.closest('[data-sh]'); if (b) importSheet(wb.Sheets[wb.SheetNames[+b.dataset.sh]]); else if (ev.target.id === 'mClose' || ev.target === m) closeModal(); };
+  } catch (err) { toast('Could not read that file.'); }
+});
+
+/* ---------- install + offline ---------- */
+let deferred;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferred = e; $('#installBtn').hidden = false; });
+$('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(); await deferred.userChoice; deferred = null; $('#installBtn').hidden = true; };
+const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
+window.addEventListener('online', net); window.addEventListener('offline', net); net();
+if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+/* ---------- start ---------- */
+go('register');
+})();
