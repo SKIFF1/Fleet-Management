@@ -750,6 +750,28 @@ function changePin() {
   ensureToken().then(() => fetch(SB_URL + '/auth/v1/user', { method: 'PUT', headers: { apikey: SB_KEY, Authorization: 'Bearer ' + auth.access, 'Content-Type': 'application/json' }, body: JSON.stringify({ password: p + PIN_SUFFIX }) }))
     .then(async r => { if (!r.ok) throw new Error(((await r.json().catch(() => ({}))).msg) || 'Could not change PIN'); toast('PIN changed'); }).catch(e => toast(e.message));
 }
+
+/* ---------- live Excel links ---------- */
+const LIVE_SHEETS = [['assets', 'All assets'], ['trucks', 'Trucks'], ['light-vehicles', 'Light vehicles'], ['trailers', 'Trailers'], ['schedule', 'Weekly schedule', 1], ['prechecks', 'Pre-dispatch checks', 1], ['timers', 'Timers', 1]];
+let liveTokens = null, liveMsg = '';
+const liveUrl = (t, sh) => `${SB_URL}/functions/v1/report-feed?t=${t}&sheet=${sh}`;
+async function loadLive() { try { liveTokens = await rest('GET', 'report_tokens?select=token,label,created_at,last_used_at&order=created_at.desc'); liveMsg = ''; } catch (e) { liveMsg = e.message; liveTokens = liveTokens || []; } renderLive(); }
+function renderLive() {
+  const el = $('#liveBox'); if (!el) return;
+  if (!auth) { el.innerHTML = '<p class="muted">Sign in to create a live Excel link.</p>'; return; }
+  if (!liveTokens) { el.innerHTML = '<p class="muted">Loading...</p>'; loadLive(); return; }
+  const office = ['office', 'admin'].includes(roleOf());
+  el.innerHTML = `<p class="muted">A live link lets Excel pull the latest register, schedule, checks and timers from the cloud. In Excel: Data, Get Data, From Web, paste a link, then press Refresh All whenever you want new figures. Or open the .iqy file in Excel. In Google Sheets use <b>=IMPORTDATA("link")</b>. Anyone holding a link can read that data, so revoke it if it leaks.</p>
+    ${liveMsg ? `<p class="t-bad">${esc(liveMsg)}</p>` : ''}
+    ${liveTokens.map(t => `<div class="ltoken"><div><b>${esc(t.label || 'Live link')}</b> <span class="muted">created ${esc(fmtDate(t.created_at.slice(0, 10)))}${t.last_used_at ? ', last used ' + esc(fmtDate(t.last_used_at.slice(0, 10))) : ', not used yet'}</span></div>
+      ${LIVE_SHEETS.filter(x => !x[2] || office).map(([k, l]) => `<div class="lrow2"><span>${esc(l)}</span><button class="link" data-copy="${esc(liveUrl(t.token, k))}">Copy link</button><button class="link" data-iqy="${esc(liveUrl(t.token, k))}" data-n="${esc(l)}">Excel file</button></div>`).join('')}
+      <button class="btn danger" data-rev="${esc(t.token)}">Revoke this link</button></div>`).join('')}
+    <div class="actions"><button class="btn primary" id="liveNew">Create live link</button></div>`;
+  $('#liveNew').onclick = async () => { try { await rest('POST', 'report_tokens', { label: 'Excel link ' + fmtDate(todayISO()) }, { Prefer: 'return=minimal' }); toast('Link created'); } catch (e) { toast(e.message); } loadLive(); };
+  $$('[data-copy]', el).forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); toast('Link copied'); } catch (e) { prompt('Copy this link', b.dataset.copy); } });
+  $$('[data-iqy]', el).forEach(b => b.onclick = () => download(`Live-${b.dataset.n.replace(/\s+/g, '-')}.iqy`, new Blob([`WEB\r\n1\r\n${b.dataset.iqy}\r\n`], { type: 'text/plain' })));
+  $$('[data-rev]', el).forEach(b => b.onclick = async () => { if (!confirm('Revoke this link? Any Excel file using it stops refreshing.')) return; try { await rest('DELETE', 'report_tokens?token=eq.' + b.dataset.rev); toast('Link revoked'); } catch (e) { toast(e.message); } loadLive(); });
+}
 function renderSync() {
   const el = $('#syncBox'); if (!el) return;
   if (auth) {
@@ -760,7 +782,7 @@ function renderSync() {
     $('#syncBtn').onclick = () => syncNow(true);
     if ($('#chPin')) $('#chPin').onclick = changePin;
     $('#signOut').onclick = () => { auth = null; saveAuth(); syncMsg = ''; usersCache = null; renderSync(); if (window.AR && AR.onAuth) AR.onAuth(); toast('Signed out. Data stays on this phone.'); };
-    renderUsers();
+    renderUsers(); renderLive();
   } else {
     el.innerHTML = `<p class="muted">Sign in with the username and PIN your admin gave you. Changes sync when you have signal.</p>
       <div class="grid"><label>${emailMode ? 'Email' : 'Username'}<input id="sbUser" autocapitalize="none" autocomplete="username"></label>
@@ -768,7 +790,7 @@ function renderSync() {
       <div class="actions"><button class="btn primary" id="sbIn">Sign in</button><button class="link" id="sbMode">${emailMode ? 'Use username and PIN' : 'Use email and password instead'}</button></div>`;
     $('#sbIn').onclick = doAuth; $('#sbMode').onclick = () => { emailMode = !emailMode; renderSync(); };
     $('#sbPin').addEventListener('keydown', e => { if (e.key === 'Enter') doAuth(); });
-    const ub = $('#usersBox'); if (ub) ub.innerHTML = '';
+    const ub = $('#usersBox'); if (ub) ub.innerHTML = ''; liveTokens = null; renderLive();
   }
 }
 
