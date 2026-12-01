@@ -163,6 +163,7 @@ function renderRegister() {
 
   const list = filtered();
   $('#countLine').textContent = `${list.length} shown · ${S.sel.length} selected for report`;
+  $('#bulk').hidden = !S.sel.length;
   $('#list').innerHTML = list.length ? list.map(cardHTML).join('') : `<div class="empty">No assets match. Tap Add asset to register one.</div>`;
 }
 function cardHTML(a) {
@@ -187,8 +188,13 @@ $('#list').addEventListener('click', e => {
 $('#list').addEventListener('change', e => {
   const p = e.target.dataset.pick; if (!p) return;
   S.sel = e.target.checked ? [...new Set([...S.sel, p])] : S.sel.filter(x => x !== p);
-  save(); $('#countLine').textContent = `${filtered().length} shown · ${S.sel.length} selected for report`;
+  save(); $('#countLine').textContent = `${filtered().length} shown · ${S.sel.length} selected for report`; $('#bulk').hidden = !S.sel.length;
 });
+$('#bulkBtn').onclick = () => {
+  const cat = $('#bulkCat').value, now = new Date().toISOString();
+  const n = S.assets.filter(a => S.sel.includes(a.id)).map(a => { a.cat = cat; a.checks = {}; a.updated = now; }).length;
+  save(); scheduleSync(); renderRegister(); toast(`${n} asset${n === 1 ? '' : 's'} set to ${cat}`);
+};
 $('#selAll').onclick = () => { S.sel = [...new Set([...S.sel, ...filtered().map(a => a.id)])]; save(); renderRegister(); };
 $('#selNone').onclick = () => { S.sel = []; save(); renderRegister(); };
 
@@ -429,7 +435,7 @@ function mapHeader(h) {
   if (n.startsWith('copyinasset')) return 'inFolder';
   if (n.startsWith('copygiven')) return 'givenDriver';
   if (n.startsWith('gcf') || n === 'fleetno' || n === 'assetno' || n === 'fleet') return 'gcfNo';
-  if (n.startsWith('internal') || n === 'unitno') return 'internalNo';
+  if (n.startsWith('internal') || n === 'unitno' || n === 'trailerno' || n === 'trailer' || n === 'horseno' || n === 'horse') return 'internalNo';
   if (n.startsWith('desc') || n === 'vehicle' || n === 'makemodel' || n === 'model') return 'description';
   if (n.startsWith('plate') || n.startsWith('reg')) return 'plate';
   if (n === 'category' || n === 'type' || n === 'class') return 'cat';
@@ -448,15 +454,26 @@ function toISO(v) {
   else { const t = Date.parse(String(v)); if (isNaN(t)) return ''; d = new Date(t + 12 * 3600e3 - new Date(t).getTimezoneOffset() * 0); }
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
-function guessCat(raw, desc) {
-  const t = (String(raw) + ' ' + String(desc)).toLowerCase();
-  if (/trail|semi|flatbed|lowbed|tanker/.test(t)) return 'Trailer';
-  if (/truck|horse|tipper|tractor|howo|sinotruk|lpt|scania|fuso|man |volvo fh/.test(t) && !/light/.test(String(raw).toLowerCase())) return 'Truck';
-  return 'Light vehicle';
+function catFromText(t) {
+  t = String(t || '').toLowerCase();
+  if (/trail|trl\b|semi|flat ?deck|flatbed|lowbed|low bed|tanker|tautliner|skeleton|interlink|link\b|tri-?axle|side ?tipper|dolly|drawbar/.test(t)) return 'Trailer';
+  if (/\bhorse|\btruck|tractor unit|prime mover|tipper truck|howo|sinotruk|\blpt|scania|fuso|volvo fh|\bman tg|mercedes actros|actros|\btru\b|\btrk\b/.test(t)) return 'Truck';
+  if (/light|\blv\b|hilux|landcruiser|land cruiser|scorpio|pickup|bakkie|\bsuv\b|surf|ranger|prado|fortuner/.test(t)) return 'Light vehicle';
+  return '';
+}
+function guessCat(raw, desc, internal, sheetName) {
+  const r = String(raw || '').trim();
+  if (r) { const c = catFromText(r) || (/^light|^lv|vehicle|car/i.test(r) ? 'Light vehicle' : ''); if (c) return c; }
+  const i = String(internal || '').trim().toLowerCase();
+  if (/^(trl|trailer)/.test(i)) return 'Trailer';
+  if (/^(tru|trk|hs|horse)/.test(i)) return 'Truck';
+  if (/^lv/.test(i)) return 'Light vehicle';
+  const sh = catFromText(sheetName); if (sh) return sh;
+  return catFromText(desc) || 'Light vehicle';
 }
 const keyOf = a => (a.gcfNo || a.internalNo || a.plate || '').toLowerCase().replace(/\s+/g, '');
 
-function importSheet(ws) {
+function importSheet(ws, sheetName) {
   const grid = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '', cellDates: true });
   let hi = grid.findIndex((r, i) => i < 15 && r.filter(c => mapHeader(c)).length >= 3);
   if (hi < 0) { toast('Could not find a header row with columns like GCF No, Plate, Description.'); return; }
@@ -470,7 +487,7 @@ function importSheet(ws) {
     ['gcfNo', 'internalNo', 'description', 'plate', 'vin', 'site', 'custodian', 'odo', 'ctNo', 'ctDoc', 'notes'].forEach(k => { if (o[k] != null) a[k] = String(o[k]).trim(); });
     a.ctIssue = toISO(o.ctIssue); a.ctExpiry = toISO(o.ctExpiry);
     a.inFolder = /^y/i.test(String(o.inFolder || '')); a.givenDriver = /^y/i.test(String(o.givenDriver || ''));
-    a.cat = o.cat ? (/trail/i.test(o.cat) ? 'Trailer' : /truck|horse/i.test(o.cat) ? 'Truck' : /light|lv|pickup|suv/i.test(o.cat) ? 'Light vehicle' : guessCat(o.cat, a.description)) : guessCat('', a.description);
+    a.cat = guessCat(o.cat, a.description, a.internalNo, sheetName);
     if (/workshop/i.test(a.notes)) a.status = 'In workshop';
     a.updated = new Date().toISOString();
     const ex = S.assets.find(x => keyOf(x) && keyOf(x) === keyOf(a));
@@ -485,10 +502,10 @@ $('#importFile').addEventListener('change', async e => {
   if (!window.XLSX) return toast('Import library not loaded. Reload the app.');
   try {
     const wb = XLSX.read(await f.arrayBuffer(), { type: 'array', cellDates: true });
-    if (wb.SheetNames.length === 1) return importSheet(wb.Sheets[wb.SheetNames[0]]);
+    if (wb.SheetNames.length === 1) return importSheet(wb.Sheets[wb.SheetNames[0]], wb.SheetNames[0]);
     const m = $('#modal'); m.hidden = false;
     m.innerHTML = `<div class="box"><h3>Which sheet do you want to import?</h3>${wb.SheetNames.map((n, i) => `<button class="btn" data-sh="${i}">${esc(n)}</button>`).join('')}<button class="link" id="mClose">Cancel</button></div>`;
-    m.onclick = ev => { const b = ev.target.closest('[data-sh]'); if (b) importSheet(wb.Sheets[wb.SheetNames[+b.dataset.sh]]); else if (ev.target.id === 'mClose' || ev.target === m) closeModal(); };
+    m.onclick = ev => { const b = ev.target.closest('[data-sh]'); if (b) importSheet(wb.Sheets[wb.SheetNames[+b.dataset.sh]], wb.SheetNames[+b.dataset.sh]); else if (ev.target.id === 'mClose' || ev.target === m) closeModal(); };
   } catch (err) { toast('Could not read that file.'); }
 });
 
