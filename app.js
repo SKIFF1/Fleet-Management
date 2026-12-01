@@ -190,6 +190,15 @@ $('#list').addEventListener('change', e => {
   S.sel = e.target.checked ? [...new Set([...S.sel, p])] : S.sel.filter(x => x !== p);
   save(); $('#countLine').textContent = `${filtered().length} shown · ${S.sel.length} selected for report`; $('#bulk').hidden = !S.sel.length;
 });
+$('#bulkDel').onclick = () => {
+  const ids = S.assets.filter(a => S.sel.includes(a.id)).map(a => a.id);
+  if (!ids.length) return;
+  if (!confirm(`Delete ${ids.length} asset${ids.length === 1 ? '' : 's'} from this phone and the cloud? This cannot be undone.`)) return;
+  const now = new Date().toISOString();
+  ids.forEach(id => S.tomb.push({ id, t: now }));
+  S.assets = S.assets.filter(a => !ids.includes(a.id)); S.sel = [];
+  save(); scheduleSync(); renderRegister(); toast(`${ids.length} deleted`);
+};
 $('#bulkBtn').onclick = () => {
   const cat = $('#bulkCat').value, now = new Date().toISOString();
   const n = S.assets.filter(a => S.sel.includes(a.id)).map(a => { a.cat = cat; a.checks = {}; a.updated = now; }).length;
@@ -633,6 +642,8 @@ async function syncNow(manual) {
     for (let i = 0; i < toPush.length; i += 200) {
       await rest('POST', 'asset_register?on_conflict=owner,id', toPush.slice(i, i + 200).map(a => ({ owner: auth.uid, id: a.id, data: a, deleted: false, updated_at: a.updated || new Date(0).toISOString() })), UPSERT);
     }
+    // deleted rows hold no data (only an id) and are kept 30 days so other phones can remove their copy, then purged
+    try { await rest('DELETE', 'asset_register?deleted=eq.true&updated_at=lt.' + encodeURIComponent(new Date(Date.now() - 30 * 864e5).toISOString())); } catch (e) { /* retry next sync */ }
     S.lastSync = new Date().toISOString(); save();
     syncMsg = `Synced ${new Date().toLocaleTimeString()}. ${pulled} received, ${toPush.length} sent.`;
     if (manual) toast('Sync complete');
