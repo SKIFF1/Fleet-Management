@@ -1,5 +1,5 @@
-const CACHE = 'asset-register-v7';
-const FILES = ['./', './style.css', './app.js', './xlsx.core.min.js', './manifest.webmanifest',
+const CACHE = 'asset-register-v8';
+const FILES = ['./', './style.css', './app.js', './fleet.js', './xlsx.core.min.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png', './icons/apple-touch-icon.png'];
 
 // A response that came through a redirect cannot be served to a page navigation.

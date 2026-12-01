@@ -116,8 +116,10 @@ function go(view) {
   if (view === 'report') renderReport();
   if (view === 'data') renderSync();
   if (view === 'form' && !draft) openForm(null);
+  if (window.AR && AR.onView) AR.onView(view);
   window.scrollTo(0, 0);
 }
+$('#addAsset').onclick = () => { draft = null; go('form'); };
 $$('.tabs button').forEach(b => b.addEventListener('click', () => {
   if (b.dataset.go === 'form') draft = null;
   go(b.dataset.go);
@@ -352,6 +354,7 @@ function reportHTML() {
       ${!fs.length && !(a.notes || '').trim() ? '<div class="muted">No faults or notes recorded.</div>' : ''}
     </div>`;
   }).join('') : ''}
+  ${window.AR && AR.extra ? AR.extra.html() : ''}
   ${(m.remarks || '').trim() ? `<h4>Remarks</h4><p>${esc(m.remarks).replace(/\n/g, '<br>')}</p>` : ''}
   <div class="sign"><div>Prepared by (name and signature)</div><div>Received by (name and signature)</div></div>
   <div class="foot">${notInsp ? `${notInsp} asset${notInsp > 1 ? 's have' : ' has'} not been inspected yet. ` : ''}Generated ${esc(fmtDate(todayISO()))}.</div>`;
@@ -382,6 +385,7 @@ function reportText() {
     });
     L.push('');
   }
+  if (window.AR && AR.extra) { const x = AR.extra.text(); if (x) L.push(x); }
   if ((m.remarks || '').trim()) { L.push('*Remarks*'); L.push(m.remarks.trim()); }
   return L.join('\n');
 }
@@ -462,6 +466,7 @@ function exportXlsx(list, name) {
   wf['!cols'] = [{ wch: 14 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 24 }, { wch: 36 }, { wch: 40 }];
   XLSX.utils.book_append_sheet(wb, wf, 'Open faults');
 
+  if (window.AR && AR.extra) AR.extra.sheets(wb);
   const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
   download(`${name}-${todayISO()}.xlsx`, new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
 }
@@ -660,7 +665,7 @@ async function doAuth(signup) {
   try {
     const j = await authCall(signup ? 'signup' : 'token?grant_type=password', { email, password });
     if (!setSession(j, email)) { toast('Account created. Confirm the email we sent, then sign in.'); return; }
-    toast('Signed in'); await syncNow(true);
+    toast('Signed in'); if (window.AR && AR.onAuth) AR.onAuth(); await syncNow(true);
   } catch (e) { toast(e.message); }
 }
 function renderSync() {
@@ -670,7 +675,7 @@ function renderSync() {
     el.innerHTML = `<p class="muted">Signed in as <b>${esc(auth.email)}</b>. ${esc(last)}</p>
       <div class="actions"><button class="btn primary" id="syncBtn" ${syncing ? 'disabled' : ''}>Sync now</button><button class="btn" id="signOut">Sign out</button></div>`;
     $('#syncBtn').onclick = () => syncNow(true);
-    $('#signOut').onclick = () => { auth = null; saveAuth(); syncMsg = ''; renderSync(); toast('Signed out. Data stays on this phone.'); };
+    $('#signOut').onclick = () => { auth = null; saveAuth(); syncMsg = ''; renderSync(); if (window.AR && AR.onAuth) AR.onAuth(); toast('Signed out. Data stays on this phone.'); };
   } else {
     el.innerHTML = `<p class="muted">Sign in on each phone with the same email and password to share one register. Changes sync when you have signal.</p>
       <div class="grid"><label class="span2">Email<input id="sbEmail" type="email" autocomplete="username"></label>
@@ -689,7 +694,15 @@ window.addEventListener('online', () => { net(); scheduleSync(); }); window.addE
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
 
+/* ---------- bridge for the fleet modules (fleet.js) ---------- */
+window.AR = {
+  auth: () => auth, ensureToken, SB_URL, SB_KEY, toast, esc, fmtDate, todayISO, daysTo, download,
+  assets: () => S.assets, go,
+  refreshReport: () => { if (current === 'report') renderReport(); },
+};
+
 /* ---------- start ---------- */
 go('register');
 scheduleSync();
 })();
+
