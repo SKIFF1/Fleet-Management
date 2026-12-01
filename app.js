@@ -222,7 +222,6 @@ function openForm(id) {
   const ex = id && S.assets.find(a => a.id === id);
   editing = !!ex;
   draft = ex ? JSON.parse(JSON.stringify(ex)) : blank();
-  if (!ex) presetRefs(draft, true);
   current = 'form';
   $$('.view').forEach(v => v.hidden = v.id !== 'view-form');
   $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.go === 'form'));
@@ -236,7 +235,7 @@ function openForm(id) {
     if (el.tagName === 'SELECT') return;
     if (el.type === 'checkbox') el.checked = !!draft[el.dataset.f]; else el.value = draft[el.dataset.f] ?? '';
   });
-  syncPre(); renderChecklist(); ctHint(); { const dn = $('#dupNote'); if (dn) { dn.hidden = true; dn.innerHTML = ''; } }
+  fillRefInputs(); renderChecklist(); ctHint(); { const dn = $('#dupNote'); if (dn) { dn.hidden = true; dn.innerHTML = ''; } }
   window.scrollTo(0, 0);
 }
 function ctHint() {
@@ -271,16 +270,28 @@ $('#form').addEventListener('input', e => {
   const f = e.target.dataset.f; if (!f) return;
   draft[f] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
   if (f === 'ctExpiry') ctHint();
-  if (f === 'gcfNo') syncPre();
 });
-$('#f-gcfPre').addEventListener('change', e => {
-  const pre = e.target.value, cur = parseRef(draft.gcfNo), auto = draft._auto && draft.gcfNo === draft._auto.gcf;
-  if (!cur || auto) { const g = fmtGcf(nextNum('gcf', draft.cat, draft.id, pre), null, pre); draft.gcfNo = g; if (draft._auto) draft._auto.gcf = g; }
-  else draft.gcfNo = fmtGcf(cur.n, cur.d, pre);
-  setRefFields(); showDup(conflictsOf(draft));
-});
+const GCF_BASE = ['GCF', 'GC', 'GVR'], INT_BASE = ['TRU', 'LV', 'TR'];
+function fillSel(sel, base, val) {
+  sel.innerHTML = [['', '(none)'], ...base.map(x => [x, x])].concat(val && !base.includes(val) ? [[val, val]] : []).map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('');
+  sel.value = val;
+}
+function fillRefInputs() {
+  const g = parseRef(draft.gcfNo), i = parseRef(draft.internalNo);
+  fillSel($('#f-gcfPre'), GCF_BASE, g ? g.p : (draft.gcfNo ? '' : 'GCF')); $('#f-gcfNum').value = g ? g.d : (draft.gcfNo || '');
+  fillSel($('#f-intPre'), INT_BASE, i ? i.p : (draft.internalNo ? '' : PREFIX[draft.cat])); $('#f-intNum').value = i ? i.d : (draft.internalNo || '');
+}
+function composeRefs() {
+  let gn = $('#f-gcfNum').value.trim(), gp = $('#f-gcfPre').value;
+  const typed = parseRef(gn); if (typed && gn !== typed.d) { gn = typed.d; if (GCF_BASE.includes(typed.p)) { gp = typed.p; $('#f-gcfPre').value = gp; } $('#f-gcfNum').value = gn; }
+  draft.gcfNo = gn ? (gp ? gp + ' ' + gn : gn) : '';
+  let n = $('#f-intNum').value.trim(), ip = $('#f-intPre').value;
+  const ti = parseRef(n); if (ti && n !== ti.d) { n = ti.d; if (INT_BASE.includes(ti.p)) { ip = ti.p; $('#f-intPre').value = ip; } $('#f-intNum').value = n; }
+  draft.internalNo = n ? (ip ? ip + '-' + (/^\d+$/.test(n) && n.length < 2 ? n.padStart(2, '0') : n) : n) : '';
+}
+['#f-gcfPre', '#f-gcfNum', '#f-intPre', '#f-intNum'].forEach(id => { const el = $(id); const h = () => { composeRefs(); showDupLive(conflictsOf(draft)); }; el.addEventListener('input', h); el.addEventListener('change', h); });
 $('#form').addEventListener('change', e => {
-  if (e.target.id === 'f-cat') { draft.cat = e.target.value; draft.checks = {}; renderChecklist(); if (!editing) { presetRefs(draft); setRefFields(); showDup(conflictsOf(draft)); } }
+  if (e.target.id === 'f-cat') { draft.cat = e.target.value; draft.checks = {}; renderChecklist(); if (!editing) { fillSel($('#f-intPre'), INT_BASE, PREFIX[draft.cat]); composeRefs(); showDupLive(conflictsOf(draft)); } }
 });
 
 
@@ -304,15 +315,6 @@ function nextNum(kind, cat, skipId, pre) {
   while (used.has(normRef(kind === 'gcf' ? fmtGcf(n, null, pre) : fmtInternal(cat, n)))) n++;
   return n;
 }
-function presetRefs(d, force) {
-  const auto = d._auto || (d._auto = { gcf: '', internal: '' });
-  const pre = (parseRef(d.gcfNo) || {}).p; const gp = GCF_PREFIXES.includes(pre) ? pre : 'GCF';
-  const g = fmtGcf(nextNum('gcf', d.cat, d.id, gp), null, gp), i = fmtInternal(d.cat, nextNum('int', d.cat, d.id));
-  if (force || !d.gcfNo || d.gcfNo === auto.gcf) { d.gcfNo = g; auto.gcf = g; }
-  if (force || !d.internalNo || d.internalNo === auto.internal) { d.internalNo = i; auto.internal = i; }
-}
-function setRefFields() { $('#f-gcfNo').value = draft.gcfNo; $('#f-internalNo').value = draft.internalNo; syncPre(); }
-function syncPre() { const p = (parseRef(draft.gcfNo) || {}).p; $('#f-gcfPre').value = GCF_PREFIXES.includes(p) ? p : 'GCF'; }
 
 /* ---------- tidy existing reference numbers ---------- */
 function tidyPlan() {
@@ -384,8 +386,6 @@ function computeDups() {
 function commit() {
   if (!(draft.gcfNo || draft.internalNo || draft.plate || draft.description)) { toast('Enter a GCF no, internal no, plate or description.'); return false; }
   if (faultsOf(draft).length && ['Operational', 'Not inspected'].includes(draft.status)) { draft.status = 'Running with defects'; toast('Status set to Running with defects because faults are logged.'); }
-  if (draft._auto && draft.gcfNo === draft._auto.gcf && draft.internalNo === draft._auto.internal && !draft.plate && !draft.description) { toast('Enter a description or a plate. The numbers alone are not enough.'); return false; }
-  delete draft._auto;
   { const r = parseRef(draft.internalNo); if (r && r.p === PREFIX[draft.cat]) draft.internalNo = fmtInternal(draft.cat, r.n); const g = parseRef(draft.gcfNo); if (g && GCF_PREFIXES.includes(g.p)) draft.gcfNo = fmtGcf(g.n, g.d, g.p); }
   const cf = conflictsOf(draft);
   if (cf.length) { showDup(cf); toast('Not saved: duplicate reference. See the note on the form.'); return false; }
