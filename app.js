@@ -76,8 +76,8 @@ function download(name, blob) {
 
 /* ---------- state ---------- */
 function seedAssets() {
-  return SEED.map(r => ({
-    id: uid(), cat: r[0], gcfNo: r[1], internalNo: r[2], description: r[3], plate: r[4], vin: '', site: 'Malambwe', custodian: '', odo: '',
+  return SEED.map((r, i) => ({
+    id: 'seed-' + i, cat: r[0], gcfNo: r[1], internalNo: r[2], description: r[3], plate: r[4], vin: '', site: 'Malambwe', custodian: '', odo: '',
     status: r[11] === 'ASSET IN WORKSHOP' ? 'In workshop' : 'Not inspected',
     ctNo: r[5], ctIssue: r[6], ctExpiry: r[7], ctDoc: r[10], inFolder: !!r[8], givenDriver: !!r[9], notes: r[11], checks: {}, updated: ''
   }));
@@ -94,6 +94,7 @@ function save() { try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch
 S = load() || { assets: seedAssets(), sel: [], banner: true, settings: { site: 'Malambwe', company: 'GoCongo', title: 'Fleet Asset Register Report', prepared: '', remarks: '', all: false } };
 S.settings = Object.assign({ site: 'Malambwe', company: '', title: 'Fleet Asset Register Report', prepared: '', remarks: '', all: false }, S.settings || {});
 S.sel = S.sel || [];
+S.tomb = S.tomb || [];
 if (!load()) save();
 
 const faultsOf = a => Object.entries(a.checks || {}).filter(([, v]) => v.s === 'fault').map(([k, v]) => ({ item: k, note: v.n || '' }));
@@ -113,6 +114,7 @@ function go(view) {
   $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.go === view));
   if (view === 'register') renderRegister();
   if (view === 'report') renderReport();
+  if (view === 'data') renderSync();
   if (view === 'form' && !draft) openForm(null);
   window.scrollTo(0, 0);
 }
@@ -257,14 +259,14 @@ function commit() {
   draft.updated = new Date().toISOString();
   const i = S.assets.findIndex(a => a.id === draft.id);
   if (i >= 0) S.assets[i] = draft; else S.assets.push(draft);
-  save(); return true;
+  save(); scheduleSync(); return true;
 }
 $('#form').addEventListener('submit', e => { e.preventDefault(); if (commit()) { toast('Asset saved'); draft = null; go('register'); } });
 $('#saveAdd').onclick = () => { if (commit()) { toast('Saved. Add the next one.'); openForm(null); } };
 $('#formCancel').onclick = () => { draft = null; go('register'); };
 $('#delBtn').onclick = () => {
   if (!confirm('Delete ' + idLabel(draft) + '? This cannot be undone.')) return;
-  S.assets = S.assets.filter(a => a.id !== draft.id); S.sel = S.sel.filter(x => x !== draft.id); save(); draft = null; toast('Asset deleted'); go('register');
+  S.tomb.push({ id: draft.id, t: new Date().toISOString() }); S.assets = S.assets.filter(a => a.id !== draft.id); S.sel = S.sel.filter(x => x !== draft.id); save(); scheduleSync(); draft = null; toast('Asset deleted'); go('register');
 };
 
 /* ---------- report ---------- */
@@ -412,10 +414,10 @@ $('#dCsv').onclick = () => exportCsv(S.assets, 'Asset-Register');
 $('#bkSave').onclick = () => download(`asset-register-backup-${todayISO()}.json`, new Blob([JSON.stringify(S)], { type: 'application/json' }));
 $('#bkFile').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  try { const d = JSON.parse(await f.text()); if (!Array.isArray(d.assets)) throw 0; S = Object.assign(S, d); save(); toast(`Restored ${S.assets.length} assets`); go('register'); }
+  try { const d = JSON.parse(await f.text()); if (!Array.isArray(d.assets)) throw 0; S = Object.assign(S, d); S.tomb = S.tomb || []; S.sel = S.sel || []; const now = new Date().toISOString(); S.assets.forEach(a => { if (!a.updated) a.updated = now; }); save(); scheduleSync(); toast(`Restored ${S.assets.length} assets`); go('register'); }
   catch (err) { toast('That file is not a valid backup.'); }
 });
-$('#wipe').onclick = () => { if (confirm('Delete every asset on this device?') && confirm('Really delete all assets? Save a backup first if unsure.')) { S.assets = []; S.sel = []; S.banner = false; save(); toast('All assets deleted'); go('register'); } };
+$('#wipe').onclick = () => { if (confirm('Delete every asset on this device?') && confirm('Really delete all assets? Save a backup first if unsure.')) { const now = new Date().toISOString(); S.assets.forEach(a => S.tomb.push({ id: a.id, t: now })); S.assets = []; S.sel = []; S.banner = false; save(); scheduleSync(); toast('All assets deleted'); go('register'); } };
 
 /* ---------- import ---------- */
 function mapHeader(h) {
@@ -470,11 +472,12 @@ function importSheet(ws) {
     a.inFolder = /^y/i.test(String(o.inFolder || '')); a.givenDriver = /^y/i.test(String(o.givenDriver || ''));
     a.cat = o.cat ? (/trail/i.test(o.cat) ? 'Trailer' : /truck|horse/i.test(o.cat) ? 'Truck' : /light|lv|pickup|suv/i.test(o.cat) ? 'Light vehicle' : guessCat(o.cat, a.description)) : guessCat('', a.description);
     if (/workshop/i.test(a.notes)) a.status = 'In workshop';
+    a.updated = new Date().toISOString();
     const ex = S.assets.find(x => keyOf(x) && keyOf(x) === keyOf(a));
-    if (ex) { Object.keys(a).forEach(k => { if (!['id', 'checks', 'status'].includes(k) && a[k] !== '' && a[k] !== false) ex[k] = a[k]; }); updated++; }
+    if (ex) { Object.keys(a).forEach(k => { if (!['id', 'checks', 'status'].includes(k) && a[k] !== '' && a[k] !== false) ex[k] = a[k]; }); ex.updated = a.updated; updated++; }
     else { S.assets.push(a); added++; }
   });
-  S.banner = false; save(); closeModal(); toast(`Imported: ${added} added, ${updated} updated`); go('register');
+  S.banner = false; save(); scheduleSync(); closeModal(); toast(`Imported: ${added} added, ${updated} updated`); go('register');
 }
 function closeModal() { $('#modal').hidden = true; $('#modal').innerHTML = ''; }
 $('#importFile').addEventListener('change', async e => {
@@ -489,14 +492,117 @@ $('#importFile').addEventListener('change', async e => {
   } catch (err) { toast('Could not read that file.'); }
 });
 
+
+/* ---------- cloud sync (Supabase) ---------- */
+const SB_URL = 'https://eyktpsogyhptxzcizrwn.supabase.co';
+const SB_KEY = 'sb_publishable_K73DXgOo181KCCCOYhxuNQ_guSTtpuz';
+const AUTH_KEY = 'assetRegister.auth';
+let auth = null;
+try { auth = JSON.parse(localStorage.getItem(AUTH_KEY)) || null; } catch (e) { auth = null; }
+let syncing = false, syncTimer = null, syncMsg = '';
+const saveAuth = () => { try { if (auth) localStorage.setItem(AUTH_KEY, JSON.stringify(auth)); else localStorage.removeItem(AUTH_KEY); } catch (e) { /* ignore */ } };
+const ts = v => (v ? (Date.parse(v) || 0) : 0);
+function jwtSub(t) { try { return JSON.parse(atob(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub; } catch (e) { return ''; } }
+
+async function authCall(path, body) {
+  const r = await fetch(SB_URL + '/auth/v1/' + path, { method: 'POST', headers: { apikey: SB_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.msg || j.error_description || j.message || j.error || ('Error ' + r.status));
+  return j;
+}
+function setSession(j, email) {
+  if (!j.access_token) return false;
+  auth = { access: j.access_token, refresh: j.refresh_token, exp: Date.now() + (j.expires_in || 3600) * 1000, email: (j.user && j.user.email) || email || (auth && auth.email) || '', uid: jwtSub(j.access_token) };
+  saveAuth(); return true;
+}
+async function ensureToken() {
+  if (!auth) throw new Error('Not signed in');
+  if (auth.exp - Date.now() > 60000) return;
+  try { setSession(await authCall('token?grant_type=refresh_token', { refresh_token: auth.refresh })); }
+  catch (e) { if (/invalid|expired|not found|revoked|already used/i.test(e.message)) { auth = null; saveAuth(); } throw e; }
+}
+async function rest(method, query, body, extra) {
+  await ensureToken();
+  const r = await fetch(SB_URL + '/rest/v1/' + query, { method, headers: Object.assign({ apikey: SB_KEY, Authorization: 'Bearer ' + auth.access, 'Content-Type': 'application/json' }, extra || {}), body: body ? JSON.stringify(body) : undefined });
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.message || ('Error ' + r.status)); }
+  return method === 'GET' ? r.json() : null;
+}
+const UPSERT = { Prefer: 'resolution=merge-duplicates,return=minimal' };
+
+function scheduleSync() { if (!auth) return; clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(false), 1500); }
+
+async function syncNow(manual) {
+  if (!auth || syncing) return;
+  if (!navigator.onLine) { if (manual) toast('No connection. It will sync when you are online.'); return; }
+  syncing = true; syncMsg = 'Syncing...'; renderSync();
+  try {
+    if (S.tomb.length) {
+      await rest('POST', 'asset_register?on_conflict=owner,id', S.tomb.map(t => ({ owner: auth.uid, id: t.id, data: {}, deleted: true, updated_at: t.t })), UPSERT);
+      S.tomb = [];
+    }
+    const remote = await rest('GET', 'asset_register?select=id,data,updated_at,deleted&limit=10000');
+    const rmap = new Map(remote.map(r => [r.id, r]));
+    let pulled = 0;
+    for (const r of remote) {
+      const l = S.assets.find(a => a.id === r.id);
+      if (r.deleted) { if (l && ts(l.updated) <= ts(r.updated_at)) { S.assets = S.assets.filter(a => a.id !== r.id); S.sel = S.sel.filter(x => x !== r.id); pulled++; } continue; }
+      if (!l) {
+        const k = keyOf(r.data || {});
+        const twin = k && S.assets.find(a => keyOf(a) === k && !rmap.has(a.id));
+        if (twin) { const old = twin.id; twin.id = r.id; S.sel = S.sel.map(x => x === old ? r.id : x); if (ts(r.updated_at) > ts(twin.updated)) Object.assign(twin, r.data, { id: r.id }); pulled++; continue; }
+        S.assets.push(Object.assign({}, r.data, { id: r.id })); pulled++;
+      } else if (ts(r.updated_at) > ts(l.updated)) { Object.assign(l, r.data, { id: r.id }); pulled++; }
+    }
+    const toPush = S.assets.filter(a => { const r = rmap.get(a.id); return !r || ts(a.updated) > ts(r.updated_at); });
+    for (let i = 0; i < toPush.length; i += 200) {
+      await rest('POST', 'asset_register?on_conflict=owner,id', toPush.slice(i, i + 200).map(a => ({ owner: auth.uid, id: a.id, data: a, deleted: false, updated_at: a.updated || new Date(0).toISOString() })), UPSERT);
+    }
+    S.lastSync = new Date().toISOString(); save();
+    syncMsg = `Synced ${new Date().toLocaleTimeString()}. ${pulled} received, ${toPush.length} sent.`;
+    if (manual) toast('Sync complete');
+    if (current === 'register') renderRegister();
+  } catch (e) {
+    syncMsg = 'Sync failed: ' + e.message;
+    if (manual) toast(syncMsg);
+  } finally { syncing = false; renderSync(); }
+}
+
+async function doAuth(signup) {
+  const email = $('#sbEmail').value.trim(), password = $('#sbPass').value;
+  if (!email || password.length < 6) return toast('Enter your email and a password of 6 or more characters.');
+  try {
+    const j = await authCall(signup ? 'signup' : 'token?grant_type=password', { email, password });
+    if (!setSession(j, email)) { toast('Account created. Confirm the email we sent, then sign in.'); return; }
+    toast('Signed in'); await syncNow(true);
+  } catch (e) { toast(e.message); }
+}
+function renderSync() {
+  const el = $('#syncBox'); if (!el) return;
+  if (auth) {
+    const last = syncMsg || (S.lastSync ? 'Last synced ' + new Date(S.lastSync).toLocaleString() + '.' : 'Not synced yet.');
+    el.innerHTML = `<p class="muted">Signed in as <b>${esc(auth.email)}</b>. ${esc(last)}</p>
+      <div class="actions"><button class="btn primary" id="syncBtn" ${syncing ? 'disabled' : ''}>Sync now</button><button class="btn" id="signOut">Sign out</button></div>`;
+    $('#syncBtn').onclick = () => syncNow(true);
+    $('#signOut').onclick = () => { auth = null; saveAuth(); syncMsg = ''; renderSync(); toast('Signed out. Data stays on this phone.'); };
+  } else {
+    el.innerHTML = `<p class="muted">Sign in on each phone with the same email and password to share one register. Changes sync when you have signal.</p>
+      <div class="grid"><label class="span2">Email<input id="sbEmail" type="email" autocomplete="username"></label>
+      <label>Password<input id="sbPass" type="password" autocomplete="current-password"></label></div>
+      <div class="actions"><button class="btn primary" id="sbIn">Sign in</button><button class="btn" id="sbUp">Create account</button></div>`;
+    $('#sbIn').onclick = () => doAuth(false); $('#sbUp').onclick = () => doAuth(true);
+  }
+}
+
 /* ---------- install + offline ---------- */
 let deferred;
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferred = e; $('#installBtn').hidden = false; });
 $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(); await deferred.userChoice; deferred = null; $('#installBtn').hidden = true; };
 const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
-window.addEventListener('online', net); window.addEventListener('offline', net); net();
+window.addEventListener('online', () => { net(); scheduleSync(); }); window.addEventListener('offline', net); net();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 /* ---------- start ---------- */
 go('register');
+scheduleSync();
 })();
