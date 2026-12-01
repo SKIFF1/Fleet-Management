@@ -879,7 +879,8 @@ async function doAuth(ids) {
 }
 /* ---------- app lock (locks when the phone locks) ---------- */
 const PINH_KEY = 'assetRegister.pinhash';
-let locked = !!auth, failCount = 0;
+let isReload = false; try { const nv = performance.getEntriesByType('navigation')[0]; isReload = !!nv && nv.type === 'reload'; } catch (e) { /* ignore */ }
+let locked = !!auth && !isReload, failCount = 0;
 const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
 const unb64 = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
 async function hashSecret(secret, salt) {
@@ -892,7 +893,6 @@ async function rememberSecret(secret) {
 function lockApp() { if (auth && !locked) { locked = true; failCount = 0; closeModalSafe(); gate(); } }
 function closeModalSafe() { }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') lockApp(); });
-window.addEventListener('pagehide', lockApp);
 function signOutNow() { auth = null; saveAuth(); locked = false; try { localStorage.removeItem(PINH_KEY); } catch (e) { /* ignore */ } usersCache = null; liveTokens = null; if (window.AR && AR.onAuth) AR.onAuth(); gate(); renderSync(); }
 async function tryUnlock() {
   const pin = $('#ulPin').value, err = $('#ulErr');
