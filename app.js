@@ -399,11 +399,60 @@ function rows(list) {
 }
 function exportXlsx(list, name) {
   if (!window.XLSX) return exportCsv(list, name);
-  const wb = XLSX.utils.book_new();
-  const ws = XLSX.utils.json_to_sheet(rows(list)); ws['!cols'] = Object.keys(rows(list)[0] || { a: 1 }).map(k => ({ wch: Math.max(12, Math.min(40, k.length + 4)) }));
-  XLSX.utils.book_append_sheet(wb, ws, 'Register');
-  const fl = []; list.forEach(a => faultsOf(a).forEach(f => fl.push({ 'GCF No': a.gcfNo, 'Internal No': a.internalNo, 'Plate': a.plate, 'Description': a.description, 'Checklist item': f.item, 'Fault detail': f.note })));
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(fl.length ? fl : [{ 'Note': 'No open faults' }]), 'Open faults');
+  const m = repMeta(), wb = XLSX.utils.book_new();
+  const DOWN = ['Grounded', 'Awaiting parts', 'In workshop'];
+  const cnt = (l, f) => l.filter(f).length;
+  const faultN = l => l.reduce((n, a) => n + faultsOf(a).length, 0);
+  const ctBadN = l => cnt(l, a => ['none', 'expired'].includes(ctState(a).k));
+  const catList = c => list.filter(a => a.cat === c);
+  const SHEETS = [['Trucks', 'Truck'], ['Light vehicles', 'Light vehicle'], ['Trailers', 'Trailer']];
+
+  // Dashboard
+  const D = [];
+  D.push([m.title]);
+  D.push([m.company, m.site ? 'Site: ' + m.site : '', 'Date: ' + fmtDate(m.date), m.prepared ? 'Prepared by: ' + m.prepared : '']);
+  D.push([]);
+  D.push(['SUMMARY', 'Count']);
+  D.push(['Assets in report', list.length]);
+  D.push(['Operational (incl. standby)', cnt(list, a => a.status === 'Operational' || a.status === 'Standby')]);
+  D.push(['Running with defects', cnt(list, a => a.status === 'Running with defects')]);
+  D.push(['Down (grounded, awaiting parts, in workshop)', cnt(list, a => DOWN.includes(a.status))]);
+  D.push(['Not inspected', cnt(list, a => a.status === 'Not inspected')]);
+  D.push(['Open faults', faultN(list)]);
+  D.push(['Control Technique valid', cnt(list, a => ctState(a).k === 'valid')]);
+  D.push(['Control Technique expiring within 30 days', cnt(list, a => ctState(a).k === 'soon')]);
+  D.push(['Control Technique expired', cnt(list, a => ctState(a).k === 'expired')]);
+  D.push(['No Control Technique on file', cnt(list, a => ctState(a).k === 'none')]);
+  D.push([]);
+  D.push(['BY CATEGORY', 'Total', 'Operational', 'Running with defects', 'Down', 'Not inspected', 'Open faults', 'CT missing or expired']);
+  SHEETS.forEach(([, c]) => { const l = catList(c); D.push([c, l.length, cnt(l, a => a.status === 'Operational' || a.status === 'Standby'), cnt(l, a => a.status === 'Running with defects'), cnt(l, a => DOWN.includes(a.status)), cnt(l, a => a.status === 'Not inspected'), faultN(l), ctBadN(l)]); });
+  D.push(['Total', list.length, cnt(list, a => a.status === 'Operational' || a.status === 'Standby'), cnt(list, a => a.status === 'Running with defects'), cnt(list, a => DOWN.includes(a.status)), cnt(list, a => a.status === 'Not inspected'), faultN(list), ctBadN(list)]);
+  D.push([]);
+  D.push(['BY STATUS', 'Trucks', 'Light vehicles', 'Trailers', 'Total']);
+  STATUSES.forEach(st => { const n = c => cnt(catList(c), a => a.status === st); D.push([st, n('Truck'), n('Light vehicle'), n('Trailer'), cnt(list, a => a.status === st)]); });
+  const attn = list.filter(a => faultsOf(a).length || DOWN.includes(a.status) || a.status === 'Running with defects' || ['expired', 'soon'].includes(ctState(a).k));
+  D.push([]);
+  D.push(['NEEDS ATTENTION', 'Category', 'Plate', 'Status', 'CT expiry', 'Open faults']);
+  if (attn.length) attn.forEach(a => D.push([idLabel(a), a.cat, a.plate, a.status, a.ctExpiry ? fmtDate(a.ctExpiry) : 'None', faultsOf(a).length])); else D.push(['Nothing flagged']);
+  if ((m.remarks || '').trim()) { D.push([]); D.push(['REMARKS']); D.push([m.remarks.trim()]); }
+  const wd = XLSX.utils.aoa_to_sheet(D);
+  wd['!cols'] = [{ wch: 46 }, { wch: 16 }, { wch: 16 }, { wch: 22 }, { wch: 14 }, { wch: 14 }, { wch: 12 }, { wch: 22 }];
+  XLSX.utils.book_append_sheet(wb, wd, 'Dashboard');
+
+  // One tab per category
+  SHEETS.forEach(([tab, c]) => {
+    const r = rows(catList(c));
+    const ws = XLSX.utils.json_to_sheet(r.length ? r : [{ 'Note': 'No assets in this category' }]);
+    ws['!cols'] = Object.keys(r[0] || { a: 1 }).map(k => ({ wch: Math.max(12, Math.min(40, k.length + 4)) }));
+    XLSX.utils.book_append_sheet(wb, ws, tab);
+  });
+
+  // Faults
+  const fl = []; list.forEach(a => faultsOf(a).forEach(f => fl.push({ 'Category': a.cat, 'GCF No': a.gcfNo, 'Internal No': a.internalNo, 'Plate': a.plate, 'Description': a.description, 'Checklist item': f.item, 'Fault detail': f.note })));
+  const wf = XLSX.utils.json_to_sheet(fl.length ? fl : [{ 'Note': 'No open faults' }]);
+  wf['!cols'] = [{ wch: 14 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 24 }, { wch: 36 }, { wch: 40 }];
+  XLSX.utils.book_append_sheet(wb, wf, 'Open faults');
+
   const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
   download(`${name}-${todayISO()}.xlsx`, new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
 }
