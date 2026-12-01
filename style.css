@@ -221,3 +221,6 @@ table.mini { width: 100%; border-collapse: collapse; font-size: 14px; } table.mi
 .lrow2 { display: flex; gap: 12px; align-items: center; } .lrow2 span { flex: 1; }
 
 .gcfrow { display: flex; gap: 6px; } .gcfrow select { width: 84px; flex-shrink: 0; } .gcfrow input { min-width: 0; flex: 1; }
+
+.card-notes { font-size: 13px; background: #fff8e1; border-left: 3px solid var(--gold); padding: 4px 8px; border-radius: 3px; overflow-wrap: anywhere; white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.morefilters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; } .morefilters select { flex: 1 1 110px; min-width: 0; }

@@ -126,7 +126,7 @@ $$('.tabs button').forEach(b => b.addEventListener('click', () => {
 }));
 
 /* ---------- register ---------- */
-const ui = { cat: 'All', status: 'All', q: '' };
+const ui = { cat: 'All', status: 'All', q: '', site: 'All', dept: 'All', notes: 'All', faultsOnly: false };
 function filtered() {
   const q = ui.q.trim().toLowerCase();
   return S.assets.filter(a => {
@@ -135,7 +135,11 @@ function filtered() {
     else if (ui.status === '__faults') { if (!faultsOf(a).length) return false; }
     else if (ui.status === '__ct') { if (!['none', 'expired', 'soon'].includes(ctState(a).k)) return false; }
     else if (ui.status !== 'All' && a.status !== ui.status) return false;
-    if (q && ![a.gcfNo, a.internalNo, a.plate, a.description, a.custodian, a.notes].join(' ').toLowerCase().includes(q)) return false;
+    if (ui.site !== 'All' && (a.site || '') !== ui.site) return false;
+    if (ui.dept !== 'All' && (a.dept || '') !== ui.dept) return false;
+    if (ui.notes === 'with' && !(a.notes || '').trim()) return false;
+    if (ui.notes === 'without' && (a.notes || '').trim()) return false;
+    if (q && ![a.gcfNo, a.internalNo, a.plate, a.vin, a.description, a.custodian, a.site, a.dept, a.ctNo, a.notes].join(' ').toLowerCase().includes(q)) return false;
     return true;
   }).sort((a, b) => CATS.indexOf(a.cat) - CATS.indexOf(b.cat) || (a.internalNo || a.gcfNo).localeCompare(b.internalNo || b.gcfNo, undefined, { numeric: true }));
 }
@@ -167,6 +171,14 @@ function renderRegister() {
   sf.innerHTML = [['All', 'All statuses'], ...STATUSES.map(s => [s, s]), ['__faults', 'Has open faults'], ['__ct', 'CT missing, expired or due'], ['__dup', 'Duplicate references']]
     .map(([v, l]) => `<option value="${esc(v)}" ${ui.status === v ? 'selected' : ''}>${esc(l)}</option>`).join('');
 
+  const uniq = k => [...new Set(S.assets.map(a => (a[k] || '').trim()).filter(Boolean))].sort();
+  const sel = (id, label, cur, opts) => `<select id="${id}" aria-label="${label}"><option value="All">${label}: all</option>${opts.map(([v, l]) => `<option value="${esc(v)}" ${cur === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  $('#moreFilters').innerHTML = sel('fSite', 'Site', ui.site, uniq('site').map(x => [x, x])) + sel('fDept', 'Department', ui.dept, uniq('dept').map(x => [x, x])) + sel('fNotes', 'Notes', ui.notes, [['with', 'With notes'], ['without', 'Without notes']])
+    + (ui.site !== 'All' || ui.dept !== 'All' || ui.notes !== 'All' || ui.status !== 'All' || ui.cat !== 'All' || ui.q ? '<button class="link" id="fClear">Clear all filters</button>' : '');
+  $('#fSite').onchange = e => { ui.site = e.target.value; renderRegister(); };
+  $('#fDept').onchange = e => { ui.dept = e.target.value; renderRegister(); };
+  $('#fNotes').onchange = e => { ui.notes = e.target.value; renderRegister(); };
+  if ($('#fClear')) $('#fClear').onclick = () => { Object.assign(ui, { cat: 'All', status: 'All', q: '', site: 'All', dept: 'All', notes: 'All' }); $('#q').value = ''; renderRegister(); };
   const list = filtered();
   $('#countLine').textContent = `${list.length} shown · ${S.sel.length} selected for report`;
   $('#bulk').hidden = !S.sel.length;
@@ -178,7 +190,8 @@ function cardHTML(a) {
     <div class="pick"><input type="checkbox" data-pick="${a.id}" ${S.sel.includes(a.id) ? 'checked' : ''} aria-label="Include ${esc(idLabel(a))} in report"></div>
     <button class="card-body" data-edit="${a.id}">
       <span class="card-title"><b>${esc(idLabel(a))}</b>${a.plate ? `<span class="plate">${esc(a.plate)}</span>` : ''}</span>
-      <span class="card-desc">${esc(a.cat)}${a.description ? ' · ' + esc(a.description) : ''}</span>
+      <span class="card-desc">${esc(a.cat)}${a.description ? ' · ' + esc(a.description) : ''}${a.site || a.dept ? ' · ' + esc([a.site, a.dept].filter(Boolean).join(' / ')) : ''}</span>
+      ${(a.notes || '').trim() ? `<span class="card-notes"><b>Notes:</b> ${esc(a.notes.trim())}</span>` : ''}
       <span class="badges">
         <span class="pill ${cls}">${esc(a.status)}</span>
         <span class="pill ${ct.cls}">${esc(ct.txt)}</span>
