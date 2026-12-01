@@ -37,6 +37,7 @@
       <input type="search" id="q" placeholder="Search GCF no, internal no, plate, description" aria-label="Search assets">
       <select id="statusFilter" aria-label="Filter by status"></select>
     </div>
+    <div class="audit-tiles" id="auditTiles"></div>
     <div class="chips" id="catChips"></div>
     <div class="morefilters" id="moreFilters"></div>
     <div class="listbar">
@@ -135,6 +136,18 @@
       <fieldset>
         <legend>Fault finding checklist <button type="button" class="link" id="allOk">Mark all OK</button></legend>
         <div id="checklist"></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Site verification</legend>
+        <div class="grid">
+          <label class="check"><input id="f-sighted" data-f="sighted" type="checkbox"> Sighted on site</label>
+          <label class="check"><input id="f-sticker" data-f="sticker" type="checkbox"> CT / COF sticker applied</label>
+          <label>Date sighted<input id="f-sightedDate" data-f="sightedDate" type="date"></label>
+          <label class="check"><input id="f-unrecorded" data-f="unrecorded" type="checkbox"> On site but NOT on the Excel register</label>
+          <label class="span2">If not sighted, reason<select id="f-unaccReason" data-f="unaccReason"></select></label>
+        </div>
+        <div class="muted" id="auditHint"></div>
       </fieldset>
 
       <fieldset>

@@ -224,3 +224,12 @@ table.mini { width: 100%; border-collapse: collapse; font-size: 14px; } table.mi
 
 .card-notes { font-size: 13px; background: #fff8e1; border-left: 3px solid var(--gold); padding: 4px 8px; border-radius: 3px; overflow-wrap: anywhere; white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .morefilters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; } .morefilters select { flex: 1 1 110px; min-width: 0; }
+
+.audit-tiles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 8px 0; }
+.atile { text-align: left; background: var(--paper); border: 1px solid var(--line); border-left: 5px solid var(--mute); border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; font: inherit; color: inherit; min-height: 52px; }
+.atile b { font-size: 22px; } .atile span { font-size: 12px; color: var(--mute); }
+.atile.ok { border-left-color: var(--ok); } .atile.warn { border-left-color: var(--warn); } .atile.info { border-left-color: var(--info); } .atile.bad { border-left-color: var(--bad); }
+.atile.on { background: #eef1f8; outline: 2px solid var(--navy); }
+.card .quick { grid-column: 2; display: flex; gap: 8px; margin-top: 4px; }
+.qbtn { border: 1px solid #b9bfce; background: #fff; border-radius: 999px; padding: 8px 14px; font-size: 13px; font-weight: 700; min-height: 40px; }
+.qbtn.on { background: var(--ok); color: #fff; border-color: var(--ok); } .qbtn:disabled { opacity: .7; }

@@ -83,7 +83,7 @@ function seedAssets() {
   }));
 }
 function blank() {
-  return { id: uid(), cat: 'Truck', gcfNo: '', internalNo: '', description: '', plate: '', vin: '', site: S.settings.site || '', dept: '', custodian: '', odo: '', status: 'Not inspected', ctNo: '', ctIssue: '', ctExpiry: '', ctDoc: '', inFolder: false, givenDriver: false, notes: '', checks: {}, updated: '' };
+  return { id: uid(), cat: 'Truck', gcfNo: '', internalNo: '', description: '', plate: '', vin: '', site: S.settings.site || '', dept: '', custodian: '', odo: '', status: 'Not inspected', ctNo: '', ctIssue: '', ctExpiry: '', ctDoc: '', inFolder: false, givenDriver: false, sighted: false, sightedDate: '', sticker: false, unaccReason: '', unrecorded: false, notes: '', checks: {}, updated: '' };
 }
 let S;
 function load() {
@@ -106,6 +106,24 @@ function ctState(a) {
   return { k: 'valid', cls: 'ok', txt: `CT valid ${d} d`, d };
 }
 
+
+/* ---------- site verification (audit) ---------- */
+const AUDIT = {
+  ok: { label: 'Verified & compliant', cls: 'ok', def: 'Sighted on site, sticker applied, COF valid' },
+  action: { label: 'Verified, action needed', cls: 'warn', def: 'Sighted on site, but sticker missing or COF expired or missing' },
+  unrecorded: { label: 'Unrecorded asset', cls: 'info', def: 'On site, missing from the Excel register' },
+  ghost: { label: 'Unaccounted / ghost record', cls: 'bad', def: 'On the Excel register, not sighted on site' },
+};
+const GHOST_REASONS = ['Out on long-haul / field deployment', 'In external repair', 'Disposed of, register not updated', 'Not found, reason unknown'];
+function auditOf(a) {
+  const ct = ctState(a).k, ctOk = ct === 'valid' || ct === 'soon';
+  const issues = []; if (!a.sticker) issues.push('Sticker missing'); if (!ctOk) issues.push(ct === 'expired' ? 'COF expired' : 'COF missing');
+  if (a.unrecorded) return { k: 'unrecorded', issues };
+  if (!a.sighted) return { k: 'ghost', issues: [] };
+  return { k: issues.length ? 'action' : 'ok', issues };
+}
+function auditCounts(list) { const c = { ok: 0, action: 0, unrecorded: 0, ghost: 0 }; list.forEach(a => c[auditOf(a).k]++); return c; }
+
 /* ---------- navigation ---------- */
 let current = 'register';
 function go(view) {
@@ -126,11 +144,12 @@ $$('.tabs button').forEach(b => b.addEventListener('click', () => {
 }));
 
 /* ---------- register ---------- */
-const ui = { cat: 'All', status: 'All', q: '', site: 'All', dept: 'All', notes: 'All', faultsOnly: false };
+const ui = { cat: 'All', status: 'All', q: '', site: 'All', dept: 'All', notes: 'All', faultsOnly: false, audit: 'All' };
 function filtered() {
   const q = ui.q.trim().toLowerCase();
   return S.assets.filter(a => {
     if (ui.cat !== 'All' && a.cat !== ui.cat) return false;
+    if (ui.audit !== 'All' && auditOf(a).k !== ui.audit) return false;
     if (ui.status === '__dup') { if (!dupIds.has(a.id)) return false; }
     else if (ui.status === '__faults') { if (!faultsOf(a).length) return false; }
     else if (ui.status === '__ct') { if (!['none', 'expired', 'soon'].includes(ctState(a).k)) return false; }
@@ -161,6 +180,9 @@ function renderRegister() {
     ['', A.length, 'Assets'], ['good', ok, 'Operational'], ['bad', down, 'Down or in workshop'], ['warn', faults, 'Open faults'], ['bad', ctBad, 'CT missing or due']
   ].map(t => `<div class="tile ${t[0]}"><b>${t[1]}</b><span>${t[2]}</span></div>`).join('');
 
+  const ac = auditCounts(S.assets);
+  $('#auditTiles').innerHTML = ['ok', 'action', 'unrecorded', 'ghost'].map(k => `<button class="atile ${AUDIT[k].cls} ${ui.audit === k ? 'on' : ''}" data-aud="${k}"><b>${ac[k]}</b><span>${AUDIT[k].label}</span></button>`).join('');
+  $$('#auditTiles .atile').forEach(b => b.onclick = () => { ui.audit = ui.audit === b.dataset.aud ? 'All' : b.dataset.aud; renderRegister(); });
   $('#catChips').innerHTML = ['All', ...CATS].map(c => {
     const n = c === 'All' ? A.length : A.filter(a => a.cat === c).length;
     return `<button class="chip ${ui.cat === c ? 'on' : ''}" data-cat="${c}">${c} (${n})</button>`;
@@ -174,17 +196,18 @@ function renderRegister() {
   const uniq = k => [...new Set(S.assets.map(a => (a[k] || '').trim()).filter(Boolean))].sort();
   const sel = (id, label, cur, opts) => `<select id="${id}" aria-label="${label}"><option value="All">${label}: all</option>${opts.map(([v, l]) => `<option value="${esc(v)}" ${cur === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
   $('#moreFilters').innerHTML = sel('fSite', 'Site', ui.site, uniq('site').map(x => [x, x])) + sel('fDept', 'Department', ui.dept, uniq('dept').map(x => [x, x])) + sel('fNotes', 'Notes', ui.notes, [['with', 'With notes'], ['without', 'Without notes']])
-    + (ui.site !== 'All' || ui.dept !== 'All' || ui.notes !== 'All' || ui.status !== 'All' || ui.cat !== 'All' || ui.q ? '<button class="link" id="fClear">Clear all filters</button>' : '');
+    + (ui.site !== 'All' || ui.dept !== 'All' || ui.notes !== 'All' || ui.audit !== 'All' || ui.status !== 'All' || ui.cat !== 'All' || ui.q ? '<button class="link" id="fClear">Clear all filters</button>' : '');
   $('#fSite').onchange = e => { ui.site = e.target.value; renderRegister(); };
   $('#fDept').onchange = e => { ui.dept = e.target.value; renderRegister(); };
   $('#fNotes').onchange = e => { ui.notes = e.target.value; renderRegister(); };
-  if ($('#fClear')) $('#fClear').onclick = () => { Object.assign(ui, { cat: 'All', status: 'All', q: '', site: 'All', dept: 'All', notes: 'All' }); $('#q').value = ''; renderRegister(); };
+  if ($('#fClear')) $('#fClear').onclick = () => { Object.assign(ui, { cat: 'All', status: 'All', q: '', site: 'All', dept: 'All', notes: 'All', audit: 'All' }); $('#q').value = ''; renderRegister(); };
   const list = filtered();
   $('#countLine').textContent = `${list.length} shown · ${S.sel.length} selected for report`;
   $('#bulk').hidden = !S.sel.length;
   $('#list').innerHTML = list.length ? list.map(cardHTML).join('') : `<div class="empty">No assets match. Tap Add asset to register one.</div>`;
 }
 function cardHTML(a) {
+  const au = auditOf(a);
   const f = faultsOf(a).length, ct = ctState(a), cls = STATUS_CLASS[a.status] || 'mute';
   return `<div class="card s-${cls}">
     <div class="pick"><input type="checkbox" data-pick="${a.id}" ${S.sel.includes(a.id) ? 'checked' : ''} aria-label="Include ${esc(idLabel(a))} in report"></div>
@@ -197,12 +220,23 @@ function cardHTML(a) {
         <span class="pill ${ct.cls}">${esc(ct.txt)}</span>
         ${f ? `<span class="pill bad">${f} fault${f > 1 ? 's' : ''}</span>` : ''}
         ${dupIds.has(a.id) ? '<span class="pill bad">DUPLICATE</span>' : ''}
+        <span class="pill ${AUDIT[au.k].cls}">${esc(AUDIT[au.k].label)}</span>
       </span>
-    </button></div>`;
+      ${au.issues.length && au.k !== 'ghost' ? `<span class="card-desc t-warn">${esc(au.issues.join(', '))}</span>` : ''}
+      ${au.k === 'ghost' && a.unaccReason ? `<span class="card-desc">${esc(a.unaccReason)}</span>` : ''}
+    </button>
+    <div class="quick"><button class="qbtn ${a.sighted || a.unrecorded ? 'on' : ''}" data-q="sighted" data-id="${a.id}" ${a.unrecorded ? 'disabled' : ''}>${a.sighted || a.unrecorded ? '&#10003; Sighted' : 'Sighted?'}</button><button class="qbtn ${a.sticker ? 'on' : ''}" data-q="sticker" data-id="${a.id}">${a.sticker ? '&#10003; Sticker' : 'Sticker?'}</button></div></div>`;
 }
 $('#q').addEventListener('input', e => { ui.q = e.target.value; const keep = e.target.selectionStart; renderRegister(); const q = $('#q'); q.focus(); q.setSelectionRange(keep, keep); });
 $('#statusFilter').addEventListener('change', e => { ui.status = e.target.value; renderRegister(); });
 $('#list').addEventListener('click', e => {
+  const q = e.target.closest('[data-q]');
+  if (q) {
+    const a = S.assets.find(x => x.id === q.dataset.id); if (!a) return;
+    if (q.dataset.q === 'sighted') { a.sighted = !a.sighted; a.sightedDate = a.sighted ? todayISO() : ''; }
+    else a.sticker = !a.sticker;
+    a.updated = new Date().toISOString(); save(); scheduleSync(); renderRegister(); return;
+  }
   const ed = e.target.closest('[data-edit]'); if (ed) { openForm(ed.dataset.edit); return; }
 });
 $('#list').addEventListener('change', e => {
@@ -248,9 +282,11 @@ function openForm(id) {
     if (el.tagName === 'SELECT') return;
     if (el.type === 'checkbox') el.checked = !!draft[el.dataset.f]; else el.value = draft[el.dataset.f] ?? '';
   });
+  fillSelect($('#f-unaccReason'), ['', ...GHOST_REASONS], draft.unaccReason || ''); auditHint();
   fillRefInputs(); renderChecklist(); ctHint(); { const dn = $('#dupNote'); if (dn) { dn.hidden = true; dn.innerHTML = ''; } }
   window.scrollTo(0, 0);
 }
+function auditHint() { const au = auditOf(draft); $('#auditHint').innerHTML = `<span class="pill ${AUDIT[au.k].cls}">${esc(AUDIT[au.k].label)}</span> ${esc(AUDIT[au.k].def)}${au.issues.length && au.k !== 'ghost' ? '. Needs: ' + esc(au.issues.join(', ')) : ''}`; }
 function ctHint() {
   const c = ctState(draft);
   $('#ctHint').innerHTML = draft.ctExpiry ? `<span class="pill ${c.cls}">${esc(c.txt)}</span>` : 'No expiry date entered.';
@@ -283,6 +319,9 @@ $('#form').addEventListener('input', e => {
   const f = e.target.dataset.f; if (!f) return;
   draft[f] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
   if (f === 'ctExpiry') ctHint();
+  if (f === 'sighted') { draft.sightedDate = draft.sighted ? (draft.sightedDate || todayISO()) : ''; $('#f-sightedDate').value = draft.sightedDate; }
+  if (f === 'unrecorded' && draft.unrecorded) { draft.sighted = true; $('#f-sighted').checked = true; draft.sightedDate = draft.sightedDate || todayISO(); $('#f-sightedDate').value = draft.sightedDate; }
+  if (['sighted', 'sticker', 'unrecorded', 'ctExpiry', 'unaccReason', 'sightedDate'].includes(f)) auditHint();
 });
 const GCF_BASE = ['GCF', 'GC', 'GVR'], INT_BASE = ['TRU', 'LV', 'TR'];
 function fillSel(sel, base, val) {
@@ -458,7 +497,7 @@ function summary(list) {
 }
 function reportHTML() {
   computeDups();
-  const m = repMeta(), list = reportAssets(), sm = summary(list);
+  const m = repMeta(), list = reportAssets(), sm = summary(list), vc = auditCounts(list);
   const notInsp = list.filter(a => a.status === 'Not inspected').length;
   const byCat = CATS.map(cat => { const l = list.filter(a => a.cat === cat); return l.length ? { cat, n: l.length, s: summary(l), ni: l.filter(a => a.status === 'Not inspected').length } : null; }).filter(Boolean);
   const detail = list.filter(a => m.all || faultsOf(a).length || (a.notes || '').trim());
@@ -481,6 +520,9 @@ function reportHTML() {
   ${byCat.length ? `<table style="margin-top:10px"><thead><tr><th>Category</th><th>Total</th><th>Operational</th><th>Running with defects</th><th>Down</th><th>Not inspected</th><th>Open faults</th></tr></thead><tbody>
     ${byCat.map(r => `<tr><td>${esc(r.cat)}</td><td>${r.n}</td><td>${r.s.ok}</td><td>${r.s.def}</td><td>${r.s.down}</td><td>${r.ni}</td><td>${r.s.faults}</td></tr>`).join('')}
   </tbody></table>` : ''}
+  <h4>Site verification</h4>
+  <div class="sumgrid">${['ok', 'action', 'unrecorded', 'ghost'].map(k => `<div><b>${vc[k]}</b><span>${AUDIT[k].label}</span></div>`).join('')}</div>
+  ${['action', 'unrecorded', 'ghost'].map(k => { const l = list.filter(a => auditOf(a).k === k); return l.length ? `<h5>${AUDIT[k].label} (${l.length})</h5><table><thead><tr><th>Asset</th><th>Plate</th><th>Description</th><th>${k === 'ghost' ? 'Reason not sighted' : 'Needs'}</th></tr></thead><tbody>${l.map(a => `<tr><td>${esc(idLabel(a))}</td><td>${esc(a.plate)}</td><td>${esc(a.description)}</td><td>${esc(k === 'ghost' ? (a.unaccReason || 'Not recorded') : auditOf(a).issues.join(', ') || (k === 'unrecorded' ? 'Add to the Excel register' : ''))}</td></tr>`).join('')}</tbody></table>` : ''; }).join('')}
   <h4>Asset register</h4>
   ${list.length ? `<table><thead><tr><th>GCF no</th><th>Internal</th><th>Plate</th><th>Description</th><th>Category</th><th>Status</th><th>CT expiry</th><th>Faults</th></tr></thead><tbody>
     ${list.map(a => { const f = faultsOf(a).length; return `<tr><td>${esc(a.gcfNo)}</td><td>${esc(a.internalNo)}</td><td>${esc(a.plate)}${dupIds.has(a.id) ? ' <span class="t-bad">DUPLICATE</span>' : ''}</td><td>${esc(a.description)}</td><td>${esc(a.cat)}</td><td>${esc(a.status)}</td><td>${ctCell(a)}</td><td>${f ? `<span class="t-bad">${f}</span>` : '0'}</td></tr>`; }).join('')}
@@ -509,6 +551,7 @@ function reportText() {
   L.push('');
   L.push(`Assets: ${sm.total} | Operational: ${sm.ok} | Defects/down: ${sm.def + sm.down} | Open faults: ${sm.faults} | CT missing/expired: ${sm.ctBad}`);
   L.push('');
+  { const ac = auditCounts(list); L.push(`*Site verification:* Compliant ${ac.ok} | Action needed ${ac.action} | Unrecorded ${ac.unrecorded} | Ghost ${ac.ghost}`); L.push(''); }
   CATS.forEach(cat => {
     const l = list.filter(a => a.cat === cat); if (!l.length) return;
     L.push(`*${cat} (${l.length})*`);
@@ -547,7 +590,7 @@ function rows(list) {
     'Site': a.site, 'Department': a.dept, 'Driver / custodian': a.custodian, 'Odometer / hours': a.odo, 'Status': a.status,
     'CT certificate no': a.ctNo, 'CT issue date': a.ctIssue, 'CT expiry date': a.ctExpiry, 'Days to expiry': daysTo(a.ctExpiry) ?? '',
     'Copy in asset folder': a.inFolder ? 'Yes' : '', 'Copy given to vehicle / driver': a.givenDriver ? 'Yes' : '', 'CT document status': a.ctDoc,
-    'Duplicate reference': dupIds.has(a.id) ? 'YES' : '', 'Open faults': faultsOf(a).length, 'Faults': faultsOf(a).map(f => f.item + (f.note ? ': ' + f.note : '')).join('; '), 'Notes': a.notes
+    'Audit category': AUDIT[auditOf(a).k].label, 'Sighted on site': a.sighted || a.unrecorded ? 'Yes' : 'No', 'Date sighted': a.sightedDate ? fmtDate(a.sightedDate) : '', 'Sticker applied': a.sticker ? 'Yes' : 'No', 'Audit issues': auditOf(a).issues.join('; '), 'Unaccounted reason': auditOf(a).k === 'ghost' ? a.unaccReason : '', 'Duplicate reference': dupIds.has(a.id) ? 'YES' : '', 'Open faults': faultsOf(a).length, 'Faults': faultsOf(a).map(f => f.item + (f.note ? ': ' + f.note : '')).join('; '), 'Notes': a.notes
   }));
 }
 function exportXlsx(list, name) {
@@ -579,6 +622,9 @@ function exportXlsx(list, name) {
   D.push(['No Control Technique on file', cnt(list, a => ctState(a).k === 'none')]);
   D.push(['Assets with a duplicate reference', cnt(list, a => dupIds.has(a.id))]);
   D.push([]);
+  D.push(['SITE VERIFICATION', 'Count', 'Meaning']);
+  { const ac = auditCounts(list); ['ok', 'action', 'unrecorded', 'ghost'].forEach(k => D.push([AUDIT[k].label, ac[k], AUDIT[k].def])); }
+  D.push([]);
   D.push(['BY CATEGORY', 'Total', 'Operational', 'Running with defects', 'Down', 'Not inspected', 'Open faults', 'CT missing or expired']);
   SHEETS.forEach(([, c]) => { const l = catList(c); D.push([c, l.length, cnt(l, a => a.status === 'Operational' || a.status === 'Standby'), cnt(l, a => a.status === 'Running with defects'), cnt(l, a => DOWN.includes(a.status)), cnt(l, a => a.status === 'Not inspected'), faultN(l), ctBadN(l)]); });
   D.push(['Total', list.length, cnt(list, a => a.status === 'Operational' || a.status === 'Standby'), cnt(list, a => a.status === 'Running with defects'), cnt(list, a => DOWN.includes(a.status)), cnt(list, a => a.status === 'Not inspected'), faultN(list), ctBadN(list)]);
@@ -602,6 +648,10 @@ function exportXlsx(list, name) {
     XLSX.utils.book_append_sheet(wb, ws, tab);
   });
 
+  // Site verification
+  { const order = ['action', 'unrecorded', 'ghost', 'ok'];
+    const vr = list.slice().sort((a, b) => order.indexOf(auditOf(a).k) - order.indexOf(auditOf(b).k)).map(a => ({ 'Audit category': AUDIT[auditOf(a).k].label, 'Category': a.cat, 'GCF No': a.gcfNo, 'Internal No': a.internalNo, 'Plate': a.plate, 'Description': a.description, 'Sighted on site': a.sighted || a.unrecorded ? 'Yes' : 'No', 'Date sighted': a.sightedDate ? fmtDate(a.sightedDate) : '', 'Sticker applied': a.sticker ? 'Yes' : 'No', 'CT expiry': a.ctExpiry ? fmtDate(a.ctExpiry) : 'None', 'Action needed': auditOf(a).issues.join('; '), 'Reason not sighted': auditOf(a).k === 'ghost' ? a.unaccReason : '', 'Notes': a.notes }));
+    const wv = XLSX.utils.json_to_sheet(vr.length ? vr : [{ Note: 'No assets' }]); wv['!cols'] = [26, 14, 12, 12, 14, 24, 10, 13, 10, 13, 34, 32, 40].map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, wv, 'Site verification'); }
   // Faults
   const fl = []; list.forEach(a => faultsOf(a).forEach(f => fl.push({ 'Category': a.cat, 'GCF No': a.gcfNo, 'Internal No': a.internalNo, 'Plate': a.plate, 'Description': a.description, 'Checklist item': f.item, 'Fault detail': f.note })));
   const wf = XLSX.utils.json_to_sheet(fl.length ? fl : [{ 'Note': 'No open faults' }]);
@@ -707,7 +757,7 @@ function importSheet(ws, sheetName) {
     if (/workshop/i.test(a.notes)) a.status = 'In workshop';
     a.updated = new Date().toISOString();
     const ex = S.assets.find(x => keyOf(x) && keyOf(x) === keyOf(a));
-    if (ex) { Object.keys(a).forEach(k => { if (!['id', 'checks', 'status'].includes(k) && a[k] !== '' && a[k] !== false) ex[k] = a[k]; }); ex.updated = a.updated; updated++; }
+    if (ex) { Object.keys(a).forEach(k => { if (!['id', 'checks', 'status'].includes(k) && a[k] !== '' && a[k] !== false) ex[k] = a[k]; }); ex.unrecorded = false; ex.updated = a.updated; updated++; }
     else { S.assets.push(a); added++; }
   });
   S.banner = false; save(); scheduleSync(); closeModal(); computeDups(); toast(`Imported: ${added} added, ${updated} updated${dupIds.size ? '. ' + dupIds.size + ' assets share a reference, see Duplicate references in the filter.' : ''}`); go('register');
