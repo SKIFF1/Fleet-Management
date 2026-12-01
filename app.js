@@ -83,7 +83,7 @@ function seedAssets() {
   }));
 }
 function blank() {
-  return { id: uid(), cat: 'Truck', gcfNo: '', internalNo: '', description: '', plate: '', vin: '', site: S.settings.site || '', custodian: '', odo: '', status: 'Not inspected', ctNo: '', ctIssue: '', ctExpiry: '', ctDoc: '', inFolder: false, givenDriver: false, notes: '', checks: {}, updated: '' };
+  return { id: uid(), cat: 'Truck', gcfNo: '', internalNo: '', description: '', plate: '', vin: '', site: S.settings.site || '', dept: '', custodian: '', odo: '', status: 'Not inspected', ctNo: '', ctIssue: '', ctExpiry: '', ctDoc: '', inFolder: false, givenDriver: false, notes: '', checks: {}, updated: '' };
 }
 let S;
 function load() {
@@ -391,7 +391,7 @@ $('#rCsv').onclick = () => exportCsv(reportAssets(), 'Asset-Report');
 function rows(list) {
   return list.map(a => ({
     'Category': a.cat, 'GCF No': a.gcfNo, 'Internal No': a.internalNo, 'Description': a.description, 'Plate': a.plate, 'Chassis / VIN': a.vin,
-    'Site': a.site, 'Driver / custodian': a.custodian, 'Odometer / hours': a.odo, 'Status': a.status,
+    'Site': a.site, 'Department': a.dept, 'Driver / custodian': a.custodian, 'Odometer / hours': a.odo, 'Status': a.status,
     'CT certificate no': a.ctNo, 'CT issue date': a.ctIssue, 'CT expiry date': a.ctExpiry, 'Days to expiry': daysTo(a.ctExpiry) ?? '',
     'Copy in asset folder': a.inFolder ? 'Yes' : '', 'Copy given to vehicle / driver': a.givenDriver ? 'Yes' : '', 'CT document status': a.ctDoc,
     'Open faults': faultsOf(a).length, 'Faults': faultsOf(a).map(f => f.item + (f.note ? ': ' + f.note : '')).join('; '), 'Notes': a.notes
@@ -478,6 +478,13 @@ $('#wipe').onclick = () => { if (confirm('Delete every asset on this device?') &
 function mapHeader(h) {
   const n = String(h || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   if (!n) return null;
+  if (n.includes('description') || n.startsWith('desc')) return 'description';
+  if (n === 'dept' || n === 'department') return 'dept';
+  if (n.startsWith('damage') || n.startsWith('issues')) return 'damage';
+  if (n.startsWith('workrequired')) return 'work';
+  if (n === 'priority') return 'priority';
+  if (n.startsWith('responsible')) return 'responsible';
+  if (n === 'docstatus') return 'ctDoc';
   if (n.startsWith('ctcert') || n === 'ctno' || n === 'certificateno') return 'ctNo';
   if (n.startsWith('issue')) return 'ctIssue';
   if (n.startsWith('expiry') || n.startsWith('expiration')) return 'ctExpiry';
@@ -485,7 +492,7 @@ function mapHeader(h) {
   if (n.startsWith('copygiven')) return 'givenDriver';
   if (n.startsWith('gcf') || n === 'fleetno' || n === 'assetno' || n === 'fleet') return 'gcfNo';
   if (n.startsWith('internal') || n === 'unitno' || n === 'trailerno' || n === 'trailer' || n === 'horseno' || n === 'horse') return 'internalNo';
-  if (n.startsWith('desc') || n === 'vehicle' || n === 'makemodel' || n === 'model') return 'description';
+  if (n === 'vehicle' || n === 'makemodel' || n === 'model') return 'description';
   if (n.startsWith('plate') || n.startsWith('reg')) return 'plate';
   if (n === 'category' || n === 'type' || n === 'class') return 'cat';
   if (n === 'status') return 'ctDoc';
@@ -505,7 +512,7 @@ function toISO(v) {
 }
 function catFromText(t) {
   t = String(t || '').toLowerCase();
-  if (/trail|trl\b|semi|flat ?deck|flatbed|lowbed|low bed|tanker|tautliner|skeleton|interlink|link\b|tri-?axle|side ?tipper|dolly|drawbar/.test(t)) return 'Trailer';
+  if (/trail|trl\b|semi|flat ?deck|flatbed|lowbed|low bed|tanker|tautliner|skeleton|interlink|link\b|tri-?axle|side ?tipper|tipper trailer|bowser|dolly|drawbar/.test(t)) return 'Trailer';
   if (/\bhorse|\btruck|tractor unit|prime mover|tipper truck|howo|sinotruk|\blpt|scania|fuso|volvo fh|\bman tg|mercedes actros|actros|\btru\b|\btrk\b/.test(t)) return 'Truck';
   if (/light|\blv\b|hilux|landcruiser|land cruiser|scorpio|pickup|bakkie|\bsuv\b|surf|ranger|prado|fortuner/.test(t)) return 'Light vehicle';
   return '';
@@ -513,14 +520,15 @@ function catFromText(t) {
 function guessCat(raw, desc, internal, sheetName) {
   const r = String(raw || '').trim();
   if (r) { const c = catFromText(r) || (/^light|^lv|vehicle|car/i.test(r) ? 'Light vehicle' : ''); if (c) return c; }
+  const sh = catFromText(sheetName); if (sh) return sh;
+  const d = catFromText(desc); if (d) return d;
   const i = String(internal || '').trim().toLowerCase();
   if (/^(trl|trailer)/.test(i)) return 'Trailer';
   if (/^(tru|trk|hs|horse)/.test(i)) return 'Truck';
   if (/^lv/.test(i)) return 'Light vehicle';
-  const sh = catFromText(sheetName); if (sh) return sh;
-  return catFromText(desc) || 'Light vehicle';
+  return 'Light vehicle';
 }
-const keyOf = a => (a.gcfNo || a.internalNo || a.plate || '').toLowerCase().replace(/\s+/g, '');
+const keyOf = a => (a.gcfNo || a.internalNo || a.plate || a.description || '').toLowerCase().replace(/\s+/g, '');
 
 function importSheet(ws, sheetName) {
   const grid = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '', cellDates: true });
@@ -533,7 +541,9 @@ function importSheet(ws, sheetName) {
     if (!(o.gcfNo || o.internalNo || o.plate || o.description)) return;
     if (typeof o.gcfNo === 'number' && !o.internalNo && !o.plate && !o.description) return;
     const a = blank();
-    ['gcfNo', 'internalNo', 'description', 'plate', 'vin', 'site', 'custodian', 'odo', 'ctNo', 'ctDoc', 'notes'].forEach(k => { if (o[k] != null) a[k] = String(o[k]).trim(); });
+    ['gcfNo', 'internalNo', 'description', 'plate', 'vin', 'site', 'dept', 'custodian', 'odo', 'ctNo', 'ctDoc', 'notes'].forEach(k => { if (o[k] != null) a[k] = String(o[k]).trim(); });
+    const extra = [o.damage && 'Issues found: ' + o.damage, o.work && 'Work required: ' + o.work, o.priority && 'Priority: ' + o.priority, o.responsible && 'Responsible: ' + o.responsible].filter(Boolean);
+    if (extra.length) a.notes = [a.notes, ...extra].filter(Boolean).join('\n');
     a.ctIssue = toISO(o.ctIssue); a.ctExpiry = toISO(o.ctExpiry);
     a.inFolder = /^y/i.test(String(o.inFolder || '')); a.givenDriver = /^y/i.test(String(o.givenDriver || ''));
     a.cat = guessCat(o.cat, a.description, a.internalNo, sheetName);
