@@ -117,7 +117,7 @@ const AUDIT = {
 const GHOST_REASONS = ['Out on long-haul / field deployment', 'In external repair', 'Disposed of, register not updated', 'Not found, reason unknown'];
 function auditOf(a) {
   const ct = ctState(a).k, ctOk = ct === 'valid' || ct === 'soon';
-  const issues = []; if (!a.sticker) issues.push('GCF sticker missing'); if (!ctOk) issues.push(ct === 'expired' ? 'COF expired' : 'COF missing');
+  const issues = []; if (!a.sticker) issues.push('GCF sticker missing'); if (!ctOk) issues.push(ct === 'expired' ? 'COF expired' : 'COF missing'); else if (a.ctConfirmed === false) issues.push('CT registered, not yet confirmed (sticker and sighting)');
   if (a.unrecorded) return { k: 'unrecorded', issues };
   if (!a.sighted) return { k: 'ghost', issues: [] };
   return { k: issues.length ? 'action' : 'ok', issues };
@@ -169,7 +169,7 @@ function renderRegister() {
   $('#banner').innerHTML = S.banner ? `<div class="banner"><span>Loaded ${SEED.length} vehicles from your Control Technique sheet. Check plates against the originals, or use Data, Import to load your own file.</span><button class="link" id="bannerClose">Dismiss</button></div>` : '';
   if (dupIds.size) { $('#banner').innerHTML += `<div class="banner dupban"><span><b>${dupIds.size} assets share a reference number</b> (GCF no, internal no or plate). Fix them so each reference is used once.</span><button class="link" id="showDup">Show them</button></div>`; $('#showDup').onclick = () => { ui.status = '__dup'; ui.cat = 'All'; renderRegister(); }; }
   { const tp = tidyPlan(); if (tp.length) { $('#banner').innerHTML += `<div class="banner"><span>${tp.length} assets do not follow the numbering format (GCF nn or GC nn, TRU-nn, LV-nn, TR-nn).</span><button class="link" id="tidyBtn">Review and fix</button></div>`; $('#tidyBtn').onclick = openTidy; } }
-  if ($('#ctBtn')) $('#ctBtn').onclick = () => openCtReg('');
+  if ($('#ctBtn')) { $('#ctBtn').textContent = 'Register CT certificate' + (ctPending().length ? ` (${ctPending().length} to confirm)` : ''); $('#ctBtn').onclick = () => openCtReg(''); }
   const bc = $('#bannerClose'); if (bc) bc.onclick = () => { S.banner = false; save(); renderRegister(); };
 
   const A = S.assets;
@@ -417,13 +417,21 @@ function openModal2(html) { const m = $('#modal'); m.innerHTML = '<div class="bo
 
 
 /* ---------- register CT certificates by reg number ---------- */
+const ctPending = () => S.assets.filter(a => a.ctConfirmed === false && a.ctExpiry);
 function openCtReg(keepQ) {
   openModal2(`<h3>Register CT certificate</h3>
     <label>Registration, GCF or internal number<input id="cq" autocomplete="off" autocapitalize="characters" placeholder="e.g. ABC 1234 or GCF 20" value="${esc(keepQ || '')}"></label>
     <div id="cres" class="implist"></div><div id="cform"></div>
+    ${ctPending().length ? `<div class="banner"><span><b>${ctPending().length}</b> awaiting confirmation</span><button class="link" id="cpend">Show</button></div>` : ''}
     <div class="row"><button class="btn" id="cdone">Close</button></div>`);
+  if ($('#cpend')) $('#cpend').onclick = () => { $('#cq').value = ''; showPending(); };
   $('#cdone').onclick = closeModal;
   let pick = null;
+  const showPending = () => {
+    pick = null; $('#cform').innerHTML = '';
+    $('#cres').innerHTML = ctPending().map(a => `<button type="button" class="chip ctpick" data-id="${a.id}" style="display:block;width:100%;text-align:left;margin:4px 0"><b>${esc(a.plate || '(no plate)')}</b> ${esc(idLabel(a))} ${esc(a.description || '')}<br><span class="t-warn">CT ${esc(a.ctNo || '')} expires ${esc(fmtDate(a.ctExpiry))}, not confirmed</span></button>`).join('') || '<div class="muted">Nothing waiting.</div>';
+    $$('.ctpick', $('#cres')).forEach(b => b.onclick = () => choose(S.assets.find(a => a.id === b.dataset.id)));
+  };
   const find = () => {
     const q = normRef($('#cq').value); pick = null; $('#cform').innerHTML = '';
     if (q.length < 2) { $('#cres').innerHTML = '<div class="muted">Type at least 2 characters of the reg number.</div>'; return; }
@@ -441,16 +449,17 @@ function openCtReg(keepQ) {
       <label>Expiry date<input id="cexp" type="date" value="${esc(a.ctExpiry || '')}"></label>
       <label class="chk"><input type="checkbox" id="cstk" ${a.ctSticker ? 'checked' : ''}> CT sticker stuck on the vehicle</label>
       <label class="chk"><input type="checkbox" id="csig" ${a.sighted ? 'checked' : ''}> Vehicle sighted on site</label>
-      <button class="btn primary" id="cok">Confirm and save</button>`;
-    $('#cok').onclick = () => {
+      <div class="row"><button class="btn primary" id="cok">Confirm and save</button><button class="btn" id="clater">Save, confirm later</button></div>`;
+    const commit = confirmed => {
       const exp = $('#cexp').value; if (!exp) return toast('Enter the expiry date on the certificate');
       const iss = $('#ciss').value; if (iss && iss > exp) return toast('Issue date is after the expiry date');
-      a.ctNo = $('#cno').value.trim(); a.ctIssue = iss; a.ctExpiry = exp; a.ctSticker = $('#cstk').checked;
-      if ($('#csig').checked && !a.sighted) { a.sighted = true; a.sightedDate = todayISO(); } 
+      a.ctNo = $('#cno').value.trim(); a.ctIssue = iss; a.ctExpiry = exp; a.ctConfirmed = confirmed;
+      if (confirmed) { a.ctSticker = $('#cstk').checked; if ($('#csig').checked && !a.sighted) { a.sighted = true; a.sightedDate = todayISO(); } a.ctConfirmedDate = todayISO(); }
       a.updated = new Date().toISOString(); save(); scheduleSync(); renderRegister();
-      toast(`CT saved for ${a.plate || idLabel(a)}`); openCtReg('');
+      toast(confirmed ? `CT confirmed for ${a.plate || idLabel(a)}` : `CT saved for ${a.plate || idLabel(a)}, confirm it later`); openCtReg('');
       setTimeout(() => { const q = $('#cq'); if (q) q.focus(); }, 50);
     };
+    $('#cok').onclick = () => commit(true); $('#clater').onclick = () => commit(false);
   };
   $('#cq').oninput = find; find();
 }
@@ -629,7 +638,7 @@ function rows(list) {
   return list.map(a => ({
     'Category': a.cat, 'GCF No': a.gcfNo, 'Internal No': a.internalNo, 'Description': a.description, 'Plate': a.plate, 'Chassis / VIN': a.vin,
     'Site': a.site, 'Department': a.dept, 'Driver / custodian': a.custodian, 'Odometer / hours': a.odo, 'Status': a.status,
-    'CT certificate no': a.ctNo, 'CT issue date': a.ctIssue, 'CT expiry date': a.ctExpiry, 'CT sticker on vehicle': a.ctSticker ? 'Yes' : 'No', 'Days to expiry': daysTo(a.ctExpiry) ?? '',
+    'CT certificate no': a.ctNo, 'CT issue date': a.ctIssue, 'CT expiry date': a.ctExpiry, 'CT sticker on vehicle': a.ctSticker ? 'Yes' : 'No', 'CT confirmed': a.ctConfirmed === false ? 'NOT YET' : 'Yes', 'Days to expiry': daysTo(a.ctExpiry) ?? '',
     'Copy in asset folder': a.inFolder ? 'Yes' : '', 'Copy given to vehicle / driver': a.givenDriver ? 'Yes' : '', 'CT document status': a.ctDoc,
     'Audit category': AUDIT[auditOf(a).k].label, 'Sighted on site': a.sighted || a.unrecorded ? 'Yes' : 'No', 'Date sighted': a.sightedDate ? fmtDate(a.sightedDate) : '', 'GCF sticker applied': a.sticker ? 'Yes' : 'No', 'Audit issues': auditOf(a).issues.join('; '), 'Unaccounted reason': auditOf(a).k === 'ghost' ? a.unaccReason : '', 'Duplicate reference': dupIds.has(a.id) ? 'YES' : '', 'Open faults': faultsOf(a).length, 'Faults': faultsOf(a).map(f => f.item + (f.note ? ': ' + f.note : '')).join('; '), 'Notes': a.notes
   }));
