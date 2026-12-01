@@ -247,3 +247,14 @@ table.mini { width: 100%; border-collapse: collapse; font-size: 14px; } table.mi
 .lg-foot { color: var(--mute); font-size: 12px; }
 body.locked { overflow: hidden; }
 @media print { .login { display: none !important; } }
+
+.dots { display: flex; justify-content: center; gap: 16px; margin: 6px 0 2px; }
+.dots i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--navy); background: transparent; transition: background .1s; }
+.dots i.on { background: var(--navy); }
+.dots.shake { animation: shake .35s; }
+@keyframes shake { 20%, 60% { transform: translateX(-8px); } 40%, 80% { transform: translateX(8px); } }
+.pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 6px auto 0; width: min(280px, 100%); }
+.pad button { height: 58px; border-radius: 50%; width: 58px; justify-self: center; border: 1px solid #c9cfdc; background: #f4f6fb; font-size: 24px; font-weight: 600; color: var(--navy); font-family: inherit; touch-action: manipulation; }
+.pad button:active { background: var(--navy); color: #fff; }
+.pad button.pad-s { background: transparent; border-color: transparent; font-size: 14px; font-weight: 700; color: var(--mute); }
+@media (prefers-reduced-motion: reduce) { .dots.shake { animation: none; } }

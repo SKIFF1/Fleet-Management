@@ -873,26 +873,86 @@ async function doAuth(ids) {
   try {
     const j = await authCall('token?grant_type=password', { email, password });
     if (!setSession(j, email)) return fail('Sign in failed.');
-    usersCache = null; liveTokens = null; gate(); toast('Signed in'); if (window.AR && AR.onAuth) AR.onAuth(); await syncNow(true);
+    await rememberSecret(password === undefined ? pw : pw); locked = false; failCount = 0; usersCache = null; liveTokens = null; gate(); toast('Signed in'); if (window.AR && AR.onAuth) AR.onAuth(); await syncNow(true);
   } catch (e) { fail(/invalid login/i.test(e.message) ? 'Wrong username or PIN.' : e.message); }
   finally { if (btn) { btn.disabled = false; btn.textContent = 'Sign in'; } }
 }
+/* ---------- app lock (locks when the phone locks) ---------- */
+const PINH_KEY = 'assetRegister.pinhash';
+let locked = !!auth, failCount = 0;
+const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const unb64 = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
+async function hashSecret(secret, salt) {
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), 'PBKDF2', false, ['deriveBits']);
+  return b64(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' }, k, 256));
+}
+async function rememberSecret(secret) {
+  try { const salt = crypto.getRandomValues(new Uint8Array(16)); localStorage.setItem(PINH_KEY, JSON.stringify({ uid: auth.uid, salt: b64(salt), hash: await hashSecret(secret, salt) })); } catch (e) { /* no crypto: lock falls back to re-login */ }
+}
+function lockApp() { if (auth && !locked) { locked = true; failCount = 0; closeModalSafe(); gate(); } }
+function closeModalSafe() { }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') lockApp(); });
+window.addEventListener('pagehide', lockApp);
+function signOutNow() { auth = null; saveAuth(); locked = false; try { localStorage.removeItem(PINH_KEY); } catch (e) { /* ignore */ } usersCache = null; liveTokens = null; if (window.AR && AR.onAuth) AR.onAuth(); gate(); renderSync(); }
+async function tryUnlock() {
+  const pin = $('#ulPin').value, err = $('#ulErr');
+  let rec = null; try { rec = JSON.parse(localStorage.getItem(PINH_KEY)); } catch (e) { rec = null; }
+  if (!rec || rec.uid !== auth.uid) { signOutNow(); return; } // session from before the lock existed: sign in once more
+  if (!pin) { err.textContent = 'Enter your ' + (auth.email.endsWith(PIN_DOMAIN) ? 'PIN' : 'password') + '.'; return; }
+  let ok = false; try { ok = (await hashSecret(pin, unb64(rec.salt))) === rec.hash; } catch (e) { ok = false; }
+  if (ok) { locked = false; failCount = 0; gate(); if (window.AR && AR.onView) AR.onView(current); scheduleSync(); return; }
+  failCount++;
+  if (failCount >= 5) { signOutNow(); const le = $('#lgErr'); if (le) le.textContent = 'Too many wrong attempts. Sign in again.'; return; }
+  err.textContent = `Wrong ${auth.email.endsWith(PIN_DOMAIN) ? 'PIN' : 'password'}. ${5 - failCount} tries left.`; if ($('#login')._reset) $('#login')._reset(true); else { $('#ulPin').value = ''; $('#ulPin').focus(); }
+}
+/* ---------- PIN pad ---------- */
+const padHTML = () => `<div class="dots" aria-hidden="true"><i></i><i></i><i></i><i></i></div><div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button type="button" data-k="${n}" aria-label="${n}">${n}</button>`).join('')}<button type="button" class="pad-s" data-k="clear" aria-label="Clear">Clear</button><button type="button" data-k="0" aria-label="0">0</button><button type="button" class="pad-s" data-k="back" aria-label="Delete">&#9003;</button></div>`;
+function bindPad(root, input, onFull) {
+  const upd = () => $$('.dots i', root).forEach((d, i) => d.classList.toggle('on', i < input.value.length));
+  const press = k => {
+    if (document.activeElement && document.activeElement.tagName === 'INPUT' && document.activeElement !== input) document.activeElement.blur();
+    if (k === 'back') input.value = input.value.slice(0, -1); else if (k === 'clear') input.value = ''; else if (input.value.length < 4) input.value += k;
+    upd(); if (navigator.vibrate) navigator.vibrate(8);
+    if (input.value.length === 4) setTimeout(onFull, 120);
+  };
+  $$('.pad button', root).forEach(b => b.onclick = () => press(b.dataset.k));
+  root._reset = (shake) => { input.value = ''; upd(); if (shake) { const d = $('.dots', root); d.classList.remove('shake'); void d.offsetWidth; d.classList.add('shake'); } };
+  root._key = e => { if (document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName) && document.activeElement !== input) return; if (/^\d$/.test(e.key)) press(e.key); else if (e.key === 'Backspace') press('back'); else if (e.key === 'Escape') press('clear'); };
+}
+document.addEventListener('keydown', e => { const el = $('#login'); if (el && !el.hidden && el._key) el._key(e); });
 /* ---------- login screen ---------- */
 function gate() {
   const el = $('#login'); if (!el) return;
-  document.body.classList.toggle('locked', !auth);
-  el.hidden = !!auth;
+  document.body.classList.toggle('locked', !auth || locked);
+  el.hidden = !!auth && !locked;
+  if (auth && locked) {
+    const nm = auth.email.endsWith(PIN_DOMAIN) ? auth.email.slice(0, -PIN_DOMAIN.length) : auth.email, pinUser = auth.email.endsWith(PIN_DOMAIN);
+    el.innerHTML = `<form class="lg-box" id="ulForm" autocomplete="off">
+      <img src="icons/icon-192.png" alt="" width="72" height="72"><h1>Locked</h1><div class="lg-sub">Signed in as <b>${esc(nm)}</b></div>
+      ${pinUser ? `<div class="lg-sub">Enter your PIN</div><input id="ulPin" type="hidden">${padHTML()}` : '<label>Password<input id="ulPin" type="password" autocomplete="off"></label>'}
+      <div class="lg-err" id="ulErr" role="alert"></div>
+      ${pinUser ? '' : '<button class="btn primary" type="submit">Unlock</button>'}
+      <button class="link" id="ulOut" type="button">Sign in as someone else</button>
+      <div class="lg-foot">The app locks when the screen locks or you leave it.</div></form>`;
+    $('#ulForm').onsubmit = e => { e.preventDefault(); tryUnlock(); };
+    if (pinUser) bindPad(el, $('#ulPin'), tryUnlock);
+    $('#ulOut').onclick = () => { if (confirm('Sign out? You will need a connection to sign in again.')) signOutNow(); };
+    if (!pinUser) setTimeout(() => { const u = $('#ulPin'); if (u) u.focus(); }, 50);
+    return;
+  }
   if (auth) return;
   el.innerHTML = `<form class="lg-box" id="lgForm" autocomplete="on">
     <img src="icons/icon-192.png" alt="" width="72" height="72">
     <h1>Fleet Asset Register</h1><div class="lg-sub">${esc(S.settings.company || 'GoCongo')} · ${esc(S.settings.site || 'Malambwe')}</div>
     <label>${emailMode ? 'Email' : 'Username'}<input id="lgUser" autocapitalize="none" autocorrect="off" autocomplete="username" ${emailMode ? 'type="email"' : ''}></label>
-    <label>${emailMode ? 'Password' : 'PIN'}<input id="lgPin" type="password" autocomplete="current-password" ${emailMode ? '' : 'inputmode="numeric" maxlength="4" placeholder="4 digits"'}></label>
+    ${emailMode ? '<label>Password<input id="lgPin" type="password" autocomplete="current-password"></label>' : `<input id="lgPin" type="hidden"><div class="lg-sub" style="margin-top:2px">Enter your PIN</div>${padHTML()}`}
     <div class="lg-err" id="lgErr" role="alert"></div>
-    <button class="btn primary" id="lgBtn" type="submit">Sign in</button>
+    ${emailMode ? '<button class="btn primary" id="lgBtn" type="submit">Sign in</button>' : ''}
     <button class="link" id="lgMode" type="button">${emailMode ? 'Use username and PIN' : 'Use email and password instead'}</button>
     <div class="lg-foot">Ask your admin for a username and PIN.<br>Database: ${esc(DB.name || DB.url)}</div></form>`;
-  $('#lgForm').onsubmit = e => { e.preventDefault(); doAuth({ u: '#lgUser', p: '#lgPin', err: '#lgErr' }); };
+  const submitLogin = async () => { await doAuth({ u: '#lgUser', p: '#lgPin', err: '#lgErr' }); if (!auth && el._reset) { el._reset(true); if (!$('#lgUser').value.trim()) $('#lgUser').focus(); } };
+  $('#lgForm').onsubmit = e => { e.preventDefault(); submitLogin(); };
+  el._key = null; if (!emailMode) bindPad(el, $('#lgPin'), submitLogin);
   $('#lgMode').onclick = () => { emailMode = !emailMode; gate(); };
   setTimeout(() => { const u = $('#lgUser'); if (u) u.focus(); }, 50);
 }
@@ -987,7 +1047,7 @@ function renderSync() {
       <div class="actions"><button class="btn primary" id="syncBtn" ${syncing ? 'disabled' : ''}>Sync now</button>${auth.email.endsWith(PIN_DOMAIN) ? '<button class="btn" id="chPin">Change my PIN</button>' : ''}<button class="btn" id="signOut">Sign out</button></div>`;
     $('#syncBtn').onclick = () => syncNow(true);
     if ($('#chPin')) $('#chPin').onclick = changePin;
-    $('#signOut').onclick = () => { auth = null; saveAuth(); syncMsg = ''; usersCache = null; gate(); renderSync(); if (window.AR && AR.onAuth) AR.onAuth(); toast('Signed out. Data stays on this phone.'); };
+    $('#signOut').onclick = () => { syncMsg = ''; signOutNow(); toast('Signed out. Data stays on this phone.'); };
     renderUsers(); renderLive();
   } else {
     el.innerHTML = `<p class="muted">Sign in with the username and PIN your admin gave you. Changes sync when you have signal.</p>
