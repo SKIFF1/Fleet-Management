@@ -261,3 +261,9 @@ body.locked { overflow: hidden; }
 
 .plgrp { border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin: 6px 0; background: #fafbfd; }
 .plrow { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 4px 0; border-top: 1px dashed #e0e4ee; font-size: 14px; }
+.note { border-bottom: 1px solid #e3e6ee; padding: 6px 0; } .note .link { margin-left: 8px; }
+.rc-flag { padding: 8px 10px; border-radius: 6px; font-weight: 700; margin: 6px 0; } .rc-flag.open { background: #fff4d6; color: #7a5200; } .rc-flag.var { background: #fde4e4; color: var(--bad); } .rc-flag.ok { background: #e2f4e6; color: var(--ok); }
+.exr { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+table.rc td:last-child { text-align: right; } table.rc input { width: 120px; text-align: right; } table.rc tr.var td { border-top: 2px solid #1c2a4a; }
+.tiles.dash { margin: 8px 0; } .tile.warnt { border-top-color: var(--warn); } .tile.warnt b { color: var(--warn); }
+table.dashkm { margin-bottom: 8px; } table.dashkm td:last-child, table.dashkm th:last-child { text-align: right; } table.dashkm tfoot td { font-weight: 600; border-top: 2px solid #1c2a4a; }
