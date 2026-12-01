@@ -804,7 +804,7 @@ async function ensureToken() {
   if (!auth) throw new Error('Not signed in');
   if (auth.exp - Date.now() > 60000) return;
   try { setSession(await authCall('token?grant_type=refresh_token', { refresh_token: auth.refresh })); }
-  catch (e) { if (/invalid|expired|not found|revoked|already used/i.test(e.message)) { auth = null; saveAuth(); } throw e; }
+  catch (e) { if (/invalid|expired|not found|revoked|already used/i.test(e.message)) { auth = null; saveAuth(); gate(); } throw e; }
 }
 async function rest(method, query, body, extra) {
   await ensureToken();
@@ -857,20 +857,44 @@ async function syncNow(manual) {
 const PIN_SUFFIX = 'Fleet#Pin26', PIN_DOMAIN = '@fleet.local';
 let emailMode = false, usersCache = null, usersMsg = '';
 function roleOf() { try { return JSON.parse(atob(auth.access.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).app_metadata.role || ''; } catch (e) { return ''; } }
-async function doAuth() {
-  const who = $('#sbUser').value.trim().toLowerCase(), pw = $('#sbPin').value;
+async function doAuth(ids) {
+  ids = ids || { u: '#sbUser', p: '#sbPin', err: null };
+  const fail = m => { if (ids.err && $(ids.err)) $(ids.err).textContent = m; else toast(m); };
+  const who = $(ids.u).value.trim().toLowerCase(), pw = $(ids.p).value;
   let email, password;
-  if (emailMode) { email = who; password = pw; if (!email || !password) return toast('Enter your email and password.'); }
+  if (emailMode) { email = who; password = pw; if (!email || !password) return fail('Enter your email and password.'); }
   else {
-    if (!/^[a-z0-9._-]{3,20}$/.test(who)) return toast('Enter your username.');
-    if (!/^\d{4}$/.test(pw)) return toast('Your PIN is 4 digits.');
+    if (!/^[a-z0-9._-]{3,20}$/.test(who)) return fail('Enter your username.');
+    if (!/^\d{4}$/.test(pw)) return fail('Your PIN is 4 digits.');
     email = who + PIN_DOMAIN; password = pw + PIN_SUFFIX;
   }
+  if (!navigator.onLine) return fail('No connection. You need signal for the first sign in.');
+  const btn = $('#lgBtn'); if (btn && ids.err) { btn.disabled = true; btn.textContent = 'Signing in...'; }
   try {
     const j = await authCall('token?grant_type=password', { email, password });
-    if (!setSession(j, email)) return toast('Sign in failed.');
-    usersCache = null; toast('Signed in'); if (window.AR && AR.onAuth) AR.onAuth(); await syncNow(true);
-  } catch (e) { toast(/invalid login/i.test(e.message) ? 'Wrong username or PIN.' : e.message); }
+    if (!setSession(j, email)) return fail('Sign in failed.');
+    usersCache = null; liveTokens = null; gate(); toast('Signed in'); if (window.AR && AR.onAuth) AR.onAuth(); await syncNow(true);
+  } catch (e) { fail(/invalid login/i.test(e.message) ? 'Wrong username or PIN.' : e.message); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = 'Sign in'; } }
+}
+/* ---------- login screen ---------- */
+function gate() {
+  const el = $('#login'); if (!el) return;
+  document.body.classList.toggle('locked', !auth);
+  el.hidden = !!auth;
+  if (auth) return;
+  el.innerHTML = `<form class="lg-box" id="lgForm" autocomplete="on">
+    <img src="icons/icon-192.png" alt="" width="72" height="72">
+    <h1>Fleet Asset Register</h1><div class="lg-sub">${esc(S.settings.company || 'GoCongo')} · ${esc(S.settings.site || 'Malambwe')}</div>
+    <label>${emailMode ? 'Email' : 'Username'}<input id="lgUser" autocapitalize="none" autocorrect="off" autocomplete="username" ${emailMode ? 'type="email"' : ''}></label>
+    <label>${emailMode ? 'Password' : 'PIN'}<input id="lgPin" type="password" autocomplete="current-password" ${emailMode ? '' : 'inputmode="numeric" maxlength="4" placeholder="4 digits"'}></label>
+    <div class="lg-err" id="lgErr" role="alert"></div>
+    <button class="btn primary" id="lgBtn" type="submit">Sign in</button>
+    <button class="link" id="lgMode" type="button">${emailMode ? 'Use username and PIN' : 'Use email and password instead'}</button>
+    <div class="lg-foot">Ask your admin for a username and PIN.<br>Database: ${esc(DB.name || DB.url)}</div></form>`;
+  $('#lgForm').onsubmit = e => { e.preventDefault(); doAuth({ u: '#lgUser', p: '#lgPin', err: '#lgErr' }); };
+  $('#lgMode').onclick = () => { emailMode = !emailMode; gate(); };
+  setTimeout(() => { const u = $('#lgUser'); if (u) u.focus(); }, 50);
 }
 async function adminCall(body) {
   await ensureToken();
@@ -963,7 +987,7 @@ function renderSync() {
       <div class="actions"><button class="btn primary" id="syncBtn" ${syncing ? 'disabled' : ''}>Sync now</button>${auth.email.endsWith(PIN_DOMAIN) ? '<button class="btn" id="chPin">Change my PIN</button>' : ''}<button class="btn" id="signOut">Sign out</button></div>`;
     $('#syncBtn').onclick = () => syncNow(true);
     if ($('#chPin')) $('#chPin').onclick = changePin;
-    $('#signOut').onclick = () => { auth = null; saveAuth(); syncMsg = ''; usersCache = null; renderSync(); if (window.AR && AR.onAuth) AR.onAuth(); toast('Signed out. Data stays on this phone.'); };
+    $('#signOut').onclick = () => { auth = null; saveAuth(); syncMsg = ''; usersCache = null; gate(); renderSync(); if (window.AR && AR.onAuth) AR.onAuth(); toast('Signed out. Data stays on this phone.'); };
     renderUsers(); renderLive();
   } else {
     el.innerHTML = `<p class="muted">Sign in with the username and PIN your admin gave you. Changes sync when you have signal.</p>
@@ -993,6 +1017,7 @@ window.AR = {
 };
 
 /* ---------- start ---------- */
+gate();
 go('register');
 scheduleSync();
 })();
