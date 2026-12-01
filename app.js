@@ -109,15 +109,15 @@ function ctState(a) {
 
 /* ---------- site verification (audit) ---------- */
 const AUDIT = {
-  ok: { label: 'Verified & compliant', cls: 'ok', def: 'Sighted on site, sticker applied, COF valid' },
-  action: { label: 'Verified, action needed', cls: 'warn', def: 'Sighted on site, but sticker missing or COF expired or missing' },
+  ok: { label: 'Verified & compliant', cls: 'ok', def: 'Sighted on site, GCF number sticker applied, COF valid' },
+  action: { label: 'Verified, action needed', cls: 'warn', def: 'Sighted on site, but GCF number sticker missing or COF expired or missing' },
   unrecorded: { label: 'Unrecorded asset', cls: 'info', def: 'On site, missing from the Excel register' },
   ghost: { label: 'Unaccounted / ghost record', cls: 'bad', def: 'On the Excel register, not sighted on site' },
 };
 const GHOST_REASONS = ['Out on long-haul / field deployment', 'In external repair', 'Disposed of, register not updated', 'Not found, reason unknown'];
 function auditOf(a) {
   const ct = ctState(a).k, ctOk = ct === 'valid' || ct === 'soon';
-  const issues = []; if (!a.sticker) issues.push('Sticker missing'); if (!ctOk) issues.push(ct === 'expired' ? 'COF expired' : 'COF missing');
+  const issues = []; if (!a.sticker) issues.push('GCF sticker missing'); if (!ctOk) issues.push(ct === 'expired' ? 'COF expired' : 'COF missing');
   if (a.unrecorded) return { k: 'unrecorded', issues };
   if (!a.sighted) return { k: 'ghost', issues: [] };
   return { k: issues.length ? 'action' : 'ok', issues };
@@ -225,7 +225,7 @@ function cardHTML(a) {
       ${au.issues.length && au.k !== 'ghost' ? `<span class="card-desc t-warn">${esc(au.issues.join(', '))}</span>` : ''}
       ${au.k === 'ghost' && a.unaccReason ? `<span class="card-desc">${esc(a.unaccReason)}</span>` : ''}
     </button>
-    <div class="quick"><button class="qbtn ${a.sighted || a.unrecorded ? 'on' : ''}" data-q="sighted" data-id="${a.id}" ${a.unrecorded ? 'disabled' : ''}>${a.sighted || a.unrecorded ? '&#10003; Sighted' : 'Sighted?'}</button><button class="qbtn ${a.sticker ? 'on' : ''}" data-q="sticker" data-id="${a.id}">${a.sticker ? '&#10003; Sticker' : 'Sticker?'}</button></div></div>`;
+    <div class="quick"><button class="qbtn ${a.sighted || a.unrecorded ? 'on' : ''}" data-q="sighted" data-id="${a.id}" ${a.unrecorded ? 'disabled' : ''}>${a.sighted || a.unrecorded ? '&#10003; Sighted' : 'Sighted?'}</button><button class="qbtn ${a.sticker ? 'on' : ''}" data-q="sticker" data-id="${a.id}">${a.sticker ? '&#10003; GCF sticker' : 'GCF sticker?'}</button></div></div>`;
 }
 $('#q').addEventListener('input', e => { ui.q = e.target.value; const keep = e.target.selectionStart; renderRegister(); const q = $('#q'); q.focus(); q.setSelectionRange(keep, keep); });
 $('#statusFilter').addEventListener('change', e => { ui.status = e.target.value; renderRegister(); });
@@ -590,7 +590,7 @@ function rows(list) {
     'Site': a.site, 'Department': a.dept, 'Driver / custodian': a.custodian, 'Odometer / hours': a.odo, 'Status': a.status,
     'CT certificate no': a.ctNo, 'CT issue date': a.ctIssue, 'CT expiry date': a.ctExpiry, 'Days to expiry': daysTo(a.ctExpiry) ?? '',
     'Copy in asset folder': a.inFolder ? 'Yes' : '', 'Copy given to vehicle / driver': a.givenDriver ? 'Yes' : '', 'CT document status': a.ctDoc,
-    'Audit category': AUDIT[auditOf(a).k].label, 'Sighted on site': a.sighted || a.unrecorded ? 'Yes' : 'No', 'Date sighted': a.sightedDate ? fmtDate(a.sightedDate) : '', 'Sticker applied': a.sticker ? 'Yes' : 'No', 'Audit issues': auditOf(a).issues.join('; '), 'Unaccounted reason': auditOf(a).k === 'ghost' ? a.unaccReason : '', 'Duplicate reference': dupIds.has(a.id) ? 'YES' : '', 'Open faults': faultsOf(a).length, 'Faults': faultsOf(a).map(f => f.item + (f.note ? ': ' + f.note : '')).join('; '), 'Notes': a.notes
+    'Audit category': AUDIT[auditOf(a).k].label, 'Sighted on site': a.sighted || a.unrecorded ? 'Yes' : 'No', 'Date sighted': a.sightedDate ? fmtDate(a.sightedDate) : '', 'GCF sticker applied': a.sticker ? 'Yes' : 'No', 'Audit issues': auditOf(a).issues.join('; '), 'Unaccounted reason': auditOf(a).k === 'ghost' ? a.unaccReason : '', 'Duplicate reference': dupIds.has(a.id) ? 'YES' : '', 'Open faults': faultsOf(a).length, 'Faults': faultsOf(a).map(f => f.item + (f.note ? ': ' + f.note : '')).join('; '), 'Notes': a.notes
   }));
 }
 function exportXlsx(list, name) {
@@ -650,7 +650,7 @@ function exportXlsx(list, name) {
 
   // Site verification
   { const order = ['action', 'unrecorded', 'ghost', 'ok'];
-    const vr = list.slice().sort((a, b) => order.indexOf(auditOf(a).k) - order.indexOf(auditOf(b).k)).map(a => ({ 'Audit category': AUDIT[auditOf(a).k].label, 'Category': a.cat, 'GCF No': a.gcfNo, 'Internal No': a.internalNo, 'Plate': a.plate, 'Description': a.description, 'Sighted on site': a.sighted || a.unrecorded ? 'Yes' : 'No', 'Date sighted': a.sightedDate ? fmtDate(a.sightedDate) : '', 'Sticker applied': a.sticker ? 'Yes' : 'No', 'CT expiry': a.ctExpiry ? fmtDate(a.ctExpiry) : 'None', 'Action needed': auditOf(a).issues.join('; '), 'Reason not sighted': auditOf(a).k === 'ghost' ? a.unaccReason : '', 'Notes': a.notes }));
+    const vr = list.slice().sort((a, b) => order.indexOf(auditOf(a).k) - order.indexOf(auditOf(b).k)).map(a => ({ 'Audit category': AUDIT[auditOf(a).k].label, 'Category': a.cat, 'GCF No': a.gcfNo, 'Internal No': a.internalNo, 'Plate': a.plate, 'Description': a.description, 'Sighted on site': a.sighted || a.unrecorded ? 'Yes' : 'No', 'Date sighted': a.sightedDate ? fmtDate(a.sightedDate) : '', 'GCF sticker applied': a.sticker ? 'Yes' : 'No', 'CT expiry': a.ctExpiry ? fmtDate(a.ctExpiry) : 'None', 'Action needed': auditOf(a).issues.join('; '), 'Reason not sighted': auditOf(a).k === 'ghost' ? a.unaccReason : '', 'Notes': a.notes }));
     const wv = XLSX.utils.json_to_sheet(vr.length ? vr : [{ Note: 'No assets' }]); wv['!cols'] = [26, 14, 12, 12, 14, 24, 10, 13, 10, 13, 34, 32, 40].map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, wv, 'Site verification'); }
   // Faults
   const fl = []; list.forEach(a => faultsOf(a).forEach(f => fl.push({ 'Category': a.cat, 'GCF No': a.gcfNo, 'Internal No': a.internalNo, 'Plate': a.plate, 'Description': a.description, 'Checklist item': f.item, 'Fault detail': f.note })));
