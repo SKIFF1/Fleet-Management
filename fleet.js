@@ -161,7 +161,7 @@
       ${noFleet ? '<div class="fc"><b>No vehicles in the fleet yet.</b><p class="muted">Use "Add vehicles from register" to bring your trucks and trailers across, then plan a trip.</p></div>' : ''}
       ${DAYN.map((n, i) => {
         const day = addDays(week, i), list = wk.filter(d => d.date === day);
-        return `<div class="day ${day === todayISO() ? 'today' : ''}"><div class="day-h"><b>${n}</b> <span class="muted">${fmtDate(day)}</span></div>${list.length ? list.map(tripCard).join('') : '<div class="muted day-empty">No dispatches planned</div>'}</div>`;
+        return `<div class="day ${day === todayISO() ? 'today' : ''}"><div class="day-h"><b>${n}</b> <span class="muted">${fmtDate(day)}${list.length ? '' : ' · no dispatches'}</span></div>${list.map(tripCard).join('')}</div>`;
       }).join('')}`;
     $('#wPrev').onclick = () => { week = addDays(week, -7); renderTrips(); AR.refreshReport(); };
     $('#wNext').onclick = () => { week = addDays(week, 7); renderTrips(); AR.refreshReport(); };
@@ -584,9 +584,8 @@
     const rows = typesFor(v).map(t => {
       const files = vdocsOf(id).filter(x => x.doc_type === t), exp = vdocExpiry(id, t) || (t === 'Insurance' ? v.insurance_expiry : t === 'Controle Technique' ? v.cof_expiry : '');
       const tc = exp ? timerCls(exp) : null;
-      return `<div class="plgrp"><div class="plrow"><b>${esc(t)}</b>${NO_DATE.includes(t) ? '' : (tc ? `<span class="pill ${tc.cls}">${esc(fmtDate(exp))} · ${esc(tc.txt)}</span>` : '<span class="pill bad">No date</span>')}</div>
-        ${files.map(f => `<div class="plrow"><span>${esc(f.filename || 'file')}<br><span class="muted">${esc((f.uploaded_at || '').slice(0, 10))}${f.expiry_date ? ' · exp ' + esc(fmtDate(f.expiry_date)) : ''}${f.notes ? ' · ' + esc(f.notes) : ''}</span></span><span><button class="link" data-view="${f.id}">View</button> <button class="link" data-del="${f.id}">Delete</button></span></div>`).join('') || '<div class="muted">Nothing uploaded.</div>'}
-        <button class="btn" data-add="${esc(t)}">Add file</button></div>`;
+      return `<div class="plgrp"><div class="plrow dh"><b>${esc(t)}</b><span class="dr">${NO_DATE.includes(t) ? '' : (tc ? `<span class="pill ${tc.cls}">${esc(fmtDate(exp))} · ${esc(tc.txt)}</span>` : '<span class="pill bad">No date</span>')}<button class="btn" data-add="${esc(t)}">+</button></span></div>
+        ${files.map(f => `<div class="plrow"><span>${esc(f.filename || 'file')}<br><span class="muted">${esc((f.uploaded_at || '').slice(0, 10))}${f.expiry_date ? ' · exp ' + esc(fmtDate(f.expiry_date)) : ''}${f.notes ? ' · ' + esc(f.notes) : ''}</span></span><span><button class="link" data-view="${f.id}">View</button> <button class="link" data-del="${f.id}">Delete</button></span></div>`).join('')}</div>`;
     }).join('');
     openModal(`<h3>${esc(v.reg)} documents</h3><div class="muted">${esc(v.model || '')} · ${esc(v.vehicle_type || '')}</div>${rows}<div class="row"><button class="btn" id="vdb">Back to vehicles</button><button class="btn" id="vdx">Close</button></div>`);
     $('#vdb').onclick = () => vehList(''); $('#vdx').onclick = closeModal;

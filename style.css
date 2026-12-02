@@ -267,3 +267,58 @@ body.locked { overflow: hidden; }
 table.rc td:last-child { text-align: right; } table.rc input { width: 120px; text-align: right; } table.rc tr.var td { border-top: 2px solid #1c2a4a; }
 .tiles.dash { margin: 8px 0; } .tile.warnt { border-top-color: var(--warn); } .tile.warnt b { color: var(--warn); }
 table.dashkm { margin-bottom: 8px; } table.dashkm td:last-child, table.dashkm th:last-child { text-align: right; } table.dashkm tfoot td { font-weight: 600; border-top: 2px solid #1c2a4a; }
+
+/* ---------- compact layout (fits the screen, less scrolling) ---------- */
+html, body { font-size: 14px; line-height: 1.3; }
+body { padding-bottom: calc(52px + env(safe-area-inset-bottom)); }
+h2 { font-size: 18px; } h3 { font-size: 15px; margin-bottom: 2px; } h4 { font-size: 14px; }
+.top { padding: calc(6px + env(safe-area-inset-top)) 12px 6px; gap: 8px; border-bottom-width: 2px; }
+.brand { gap: 8px; } .brand img { width: 28px; height: 28px; }
+.brand-name { font-size: 15px; } .brand-sub { font-size: 11px; }
+main { padding: 8px 10px; }
+.view { gap: 8px; }
+.btn { padding: 5px 10px; min-height: 32px; font-size: 13px; border-radius: 5px; }
+input, select, textarea { padding: 6px 8px; min-height: 34px; font-size: 14px; border-radius: 5px; }
+input[type="checkbox"] { width: 18px; height: 18px; }
+.sheet-head { padding-bottom: 3px; }
+.row { gap: 6px; margin: 6px 0; }
+.chips { gap: 6px; } .chip { padding: 3px 10px; font-size: 12px; }
+.tabs { border-top-width: 2px; }
+.tabs button { min-height: 44px; padding: 4px 2px 3px; font-size: 10px; gap: 1px; }
+.tabs button svg { width: 19px; height: 19px; }
+.tiles { gap: 5px; }
+.tile { padding: 6px 7px 5px; border-top-width: 2px; } .tile b { font-size: 19px; } .tile span { font-size: 10.5px; line-height: 1.15; display: block; }
+.tiles.dash { grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 4px 0; }
+.fc { padding: 8px 10px; margin: 6px 0; } .fc h4 { margin: 2px 0 6px; }
+.weekbar { margin: 4px 0; } .weekbar .btn { min-width: 38px; font-size: 18px; }
+.day { margin: 6px 0; padding: 2px 0 2px 8px; } .day-h { margin-bottom: 2px; font-size: 13px; }
+.trip { padding: 6px 8px; margin: 4px 0; font-size: 13px; } .trip-h { gap: 6px; margin-bottom: 2px; }
+.chips-row { gap: 4px; margin-top: 4px; }
+.pill { padding: 1px 8px; font-size: 11px; }
+.chkrow { padding: 5px 2px; gap: 6px; }
+.timer { padding: 6px 8px; margin: 4px 0; font-size: 13px; }
+.plgrp { padding: 6px 8px; margin: 4px 0; } .plrow { padding: 3px 0; font-size: 13px; }
+.plrow .tdate { width: auto; min-width: 0; max-width: 140px; min-height: 28px; padding: 2px 6px; font-size: 13px; }
+.dashkm, table.mini { font-size: 12px; } table.mini th, table.mini td { padding: 3px; }
+.modal { padding: 8px; align-items: flex-end; }
+.modal .box { width: 100%; max-width: 520px; max-height: 88vh; padding: 10px 12px; gap: 5px; border-top-width: 3px; }
+.modal .box .btn { text-align: left; }
+.modal .box .plgrp .btn { align-self: flex-start; padding: 3px 10px; min-height: 28px; font-size: 12px; }
+.modal .box label { gap: 2px; font-size: 13px; }
+@media (min-width: 700px) { .modal { align-items: center; } }
+.plrow.dh { border-top: 0; padding: 0; } .plrow.dh + .plrow { border-top: 1px dashed #e0e4ee; }
+.plrow .dr { display: inline-flex; align-items: center; gap: 6px; }
+.modal .box .plgrp .dr .btn { min-height: 26px; padding: 0 9px; font-size: 15px; line-height: 1; }
+.banner { padding: 5px 8px; font-size: 12px; gap: 8px; align-items: center; }
+.banner .link { white-space: nowrap; }
+.audit-tiles { grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 4px 0; }
+.atile { padding: 4px 6px; min-height: 0; border-left-width: 4px; } .atile b { font-size: 17px; } .atile span { font-size: 10px; line-height: 1.1; }
+.morefilters { gap: 5px; margin: 4px 0; }
+.toolbar { grid-template-columns: 1fr 150px; gap: 5px; }
+.card { padding: 6px 8px; gap: 6px; grid-template-columns: 22px 1fr; } .card-title b { font-size: 15px; } .card-desc { font-size: 13px; }
+.sumgrid.tm { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.sumgrid.tm > div { padding: 4px 6px; } .sumgrid.tm b { font-size: 17px; display: inline; margin-right: 4px; } .sumgrid.tm span { font-size: 10.5px; }
+#tiles.tiles { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+#tiles .tile b { font-size: 17px; } #tiles .tile span { font-size: 10px; }
+.qbtn { min-height: 30px !important; padding: 3px 12px !important; font-size: 12px !important; }
+.card .pill { font-size: 10.5px; }
