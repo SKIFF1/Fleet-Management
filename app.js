@@ -566,6 +566,121 @@ function summary(list) {
   return c;
 }
 
+
+/* ---------- professional Excel (formatted, one tab per report) ---------- */
+function loadScript(src) {
+  return new Promise((res, rej) => { if (window.ExcelJS) return res(); const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Could not load ' + src)); document.head.appendChild(s); });
+}
+const XL = { navy: 'FF14213D', navy2: 'FF1F3157', gold: 'FFB8892B', goldSoft: 'FFF3E9D2', zebra: 'FFF5F7FB', line: 'FFD5DAE3', white: 'FFFFFFFF',
+  bad: ['FFFDE4E4', 'FF9B1C1C'], warn: ['FFFFF4D6', 'FF7A5200'], ok: ['FFE2F4E6', 'FF1E6B34'], info: ['FFE3ECF9', 'FF1F4E8C'] };
+const XL_TABS = {
+  'Dashboard': ['Summary of the register, CT and site verification', XL.navy], 'Trucks': ['Trucks: full register', 'FF2B5FA8'], 'Light vehicles': ['Light vehicles: full register', 'FF2B5FA8'], 'Trailers': ['Trailers: full register', 'FF2B5FA8'],
+  'Site verification': ['Verified, action needed, unrecorded and ghost records', 'FFB8892B'], 'CT register': ['Controle Technique, one line per asset', 'FFB8892B'], 'Open faults': ['Faults still open on each asset', 'FFB3261E'],
+  'Weekly schedule': ['Dispatches planned for the selected week, with recon flags', 'FF2E7D4F'], 'Pre-dispatch checks': ['Readiness of each planned dispatch', 'FF2E7D4F'], 'Check results': ['Every vehicle and document check result', 'FF2E7D4F'],
+  'Trip recon': ['Cash given, expenses, returned and variance per trip', 'FF6A3FA0'], 'Trip expenses': ['Every expense, with or without proof of payment', 'FF6A3FA0'], 'Trip notes': ['Notes captured on trips', 'FF6A3FA0'], 'Timers': ['Expiry timers for vehicles, trailers and drivers', 'FFA96A0B']
+};
+function xlTone(text) {
+  const t = String(text).trim();
+  if (/^(expired|no pop|not yet|no ct on file|no date|ghost|fail|grounded|awaiting parts|in workshop|declared with variance|not uploaded|missing|unrecorded)/i.test(t)) return XL.bad;
+  if (/^(due|recon open|running with defects|action|not checked|registered, not confirmed|soon|expires|not inspected|standby)/i.test(t)) return XL.warn;
+  if (/^(valid|ok|pass|yes|reconciled|operational|verified|compliant|with pop|on file|ready)/i.test(t)) return XL.ok;
+  return null;
+}
+function xlSheet(ws, aoa, meta, title, sheetName) {
+  const hdr = aoa[0] || [], n = Math.max(1, hdr.length);
+  const lastCol = c => { let s = '', x = c; while (x > 0) { const r = (x - 1) % 26; s = String.fromCharCode(65 + r) + s; x = Math.floor((x - 1) / 26); } return s; };
+  ws.properties.tabColor = { argb: (XL_TABS[sheetName] || [0, XL.navy])[1] };
+  ws.mergeCells(1, 1, 1, n); const t = ws.getCell(1, 1); t.value = title + '  |  ' + sheetName;
+  t.font = { name: 'Calibri', size: 15, bold: true, color: { argb: XL.white } }; t.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.navy } }; t.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(1).height = 30;
+  ws.mergeCells(2, 1, 2, n); const m = ws.getCell(2, 1); m.value = meta;
+  m.font = { name: 'Calibri', size: 10, color: { argb: 'FF5B6577' } }; m.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.goldSoft } }; m.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(2).height = 18;
+  ws.getRow(3).height = 6;
+  const H = 4; hdr.forEach((h, i) => { const c = ws.getCell(H, i + 1); c.value = String(h); c.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: XL.white } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.navy2 } }; c.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }; c.border = { bottom: { style: 'medium', color: { argb: XL.gold } } }; });
+  ws.getRow(H).height = 30;
+  const money = hdr.map(h => /amount|cash|expenses|variance|returned|total/i.test(h)), kmc = hdr.map(h => /\bkm\b|distance|weight|days left|^qty/i.test(h)), tonec = hdr.map(h => /status|result|flag|recon|pop|confirm|sticker|sighted|^ct\b|ct expiry|valid|audit|verif|condition|ready|^when$/i.test(h) && !/note|date/i.test(h));
+  const widths = hdr.map(h => String(h).length + 3);
+  aoa.slice(1).forEach((row, ri) => {
+    const r = H + 1 + ri, wr = ws.getRow(r); wr.height = 18;
+    for (let ci = 0; ci < n; ci++) {
+      let v = row[ci]; if (v === undefined || v === null) v = '';
+      const c = ws.getCell(r, ci + 1); c.value = v === '' ? null : v;
+      c.font = { name: 'Calibri', size: 10 }; c.alignment = { vertical: 'middle', wrapText: String(v).length > 40, horizontal: typeof v === 'number' ? 'right' : 'left' };
+      c.border = { bottom: { style: 'thin', color: { argb: XL.line } } };
+      if (ri % 2) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.zebra } };
+      if (typeof v === 'number') { if (money[ci]) c.numFmt = '#,##0.00;[Red]-#,##0.00'; else if (kmc[ci]) c.numFmt = '#,##0'; }
+      if (typeof v === 'number' && /variance/i.test(hdr[ci]) && Math.abs(v) > 0.004) { c.font = { name: 'Calibri', size: 10, bold: true, color: { argb: XL.bad[1] } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.bad[0] } }; }
+      else if (typeof v === 'string' && v && tonec[ci]) { const tone = xlTone(v); if (tone) { c.font = { name: 'Calibri', size: 10, bold: true, color: { argb: tone[1] } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: tone[0] } }; c.alignment.horizontal = 'center'; } }
+      widths[ci] = Math.min(46, Math.max(widths[ci], String(v).length + 2));
+    }
+  });
+  widths.forEach((w, i) => { ws.getColumn(i + 1).width = Math.max(9, w); });
+  ws.views = [{ state: 'frozen', ySplit: H, xSplit: 0, showGridLines: false }];
+  if (aoa.length > 1) ws.autoFilter = { from: { row: H, column: 1 }, to: { row: H + aoa.length - 1, column: n } };
+  ws.pageSetup = { orientation: n > 7 ? 'landscape' : 'portrait', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.4, right: 0.4, top: 0.6, bottom: 0.6, header: 0.3, footer: 0.3 }, printTitlesRow: H + ':' + H };
+  ws.headerFooter = { oddHeader: '&L&"Calibri,Bold"' + title.replace(/&/g, '&&') + '&R&D', oddFooter: '&L' + sheetName.replace(/&/g, '&&') + '&CPage &P of &N&R' + meta.replace(/&/g, '&&').slice(0, 60) };
+  void lastCol;
+}
+function xlDashboard(ws, aoa, title, meta) {
+  ws.properties.tabColor = { argb: XL.navy };
+  const cols = Math.max(3, ...aoa.map(r => r.length)); ws.getColumn(1).width = 46; ws.getColumn(2).width = 12; ws.getColumn(3).width = 78;
+  ws.mergeCells(1, 1, 1, cols); const t = ws.getCell(1, 1); t.value = title + '  |  Summary'; t.font = { name: 'Calibri', size: 16, bold: true, color: { argb: XL.white } }; t.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.navy } }; t.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(1).height = 32;
+  ws.mergeCells(2, 1, 2, cols); const m = ws.getCell(2, 1); m.value = meta; m.font = { name: 'Calibri', size: 10, color: { argb: 'FF5B6577' } }; m.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.goldSoft } }; m.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(2).height = 18;
+  let r = 3, z = 0;
+  aoa.slice(3).forEach(row => {
+    r++; const isHead = row.length >= 2 && typeof row[0] === 'string' && row[0] === row[0].toUpperCase() && row[0].length > 3 && typeof row[1] === 'string';
+    if (!row.length) { ws.getRow(r).height = 8; z = 0; return; }
+    row.forEach((v, ci) => {
+      const c = ws.getCell(r, ci + 1); c.value = v === '' ? null : v;
+      if (isHead) { c.font = { name: 'Calibri', size: 11, bold: true, color: { argb: XL.white } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.navy2 } }; c.alignment = { vertical: 'middle', horizontal: ci === 1 ? 'center' : 'left', indent: ci === 0 ? 1 : 0 }; c.border = { bottom: { style: 'medium', color: { argb: XL.gold } } }; }
+      else { c.font = { name: 'Calibri', size: 10.5, bold: ci === 1 }; c.alignment = { vertical: 'middle', horizontal: ci === 1 ? 'center' : 'left', indent: ci === 0 ? 1 : 0, wrapText: ci === 2 }; c.border = { bottom: { style: 'thin', color: { argb: XL.line } } };
+        if (z % 2) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.zebra } };
+        if (ci === 1 && typeof v === 'number') { const lab = String(row[0]); const bad = /expired|down|duplicate|no control|not inspected|open faults|ghost|unrecorded|action/i.test(lab) && v > 0, good = /valid|operational|compliant|verified/i.test(lab) && !/within 30/i.test(lab), warn = /within 30|defects/i.test(lab) && v > 0;
+          const tone = bad ? XL.bad : warn ? XL.warn : good ? XL.ok : null; if (tone) { c.font = { name: 'Calibri', size: 11, bold: true, color: { argb: tone[1] } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: tone[0] } }; } } }
+    });
+    ws.getRow(r).height = isHead ? 22 : 19; if (!isHead) z++;
+  });
+  ws.views = [{ showGridLines: false }];
+  ws.pageSetup = { orientation: 'portrait', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.5, right: 0.5, top: 0.6, bottom: 0.6, header: 0.3, footer: 0.3 } };
+}
+async function proExcel(wb, name, list) {
+  const m = repMeta(), title = m.title || 'Fleet Asset Report', meta = [m.company, m.site ? 'Site: ' + m.site : '', 'Date: ' + fmtDate(m.date), m.prepared ? 'Prepared by: ' + m.prepared : ''].filter(Boolean).join('   |   ');
+  const X = new ExcelJS.Workbook(); X.creator = m.prepared || m.company || 'Fleet Asset Register'; X.created = new Date(); X.title = title;
+  const cover = X.addWorksheet('Contents', { views: [{ showGridLines: false }] });
+  const names = wb.SheetNames.slice(), sheets = names.map(nm => ({ nm, aoa: XLSX.utils.sheet_to_json(wb.Sheets[nm], { header: 1, defval: '', raw: true }) }));
+  // cover
+  cover.properties.tabColor = { argb: XL.gold }; cover.getColumn(1).width = 3; cover.getColumn(2).width = 30; cover.getColumn(3).width = 62; cover.getColumn(4).width = 12;
+  cover.mergeCells('A1:D1'); cover.getRow(1).height = 8; cover.getCell('A1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.gold } };
+  cover.mergeCells('B2:D2'); const ct = cover.getCell('B2'); ct.value = title; ct.font = { name: 'Calibri', size: 22, bold: true, color: { argb: XL.navy } }; cover.getRow(2).height = 40; ct.alignment = { vertical: 'middle' };
+  cover.mergeCells('B3:D3'); const cm = cover.getCell('B3'); cm.value = meta; cm.font = { name: 'Calibri', size: 11, color: { argb: 'FF5B6577' } }; cover.getRow(3).height = 22;
+  const ac = auditCounts(list);
+  const kf = [['Assets in report', list.length, null], ['Verified and compliant', ac.ok, XL.ok], ['Verified, action needed', ac.action, ac.action ? XL.warn : XL.ok], ['Unrecorded assets', ac.unrecorded, ac.unrecorded ? XL.bad : XL.ok], ['Unaccounted or ghost records', ac.ghost, ac.ghost ? XL.bad : XL.ok],
+    ['Control Technique expired', list.filter(a => ctState(a).k === 'expired').length, null], ['No Control Technique on file', list.filter(a => ctState(a).k === 'none').length, null]];
+  let r = 5; cover.mergeCells(r, 2, r, 4); const kh = cover.getCell(r, 2); kh.value = 'KEY FIGURES'; kh.font = { name: 'Calibri', size: 11, bold: true, color: { argb: XL.white } }; kh.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.navy2 } }; kh.alignment = { indent: 1, vertical: 'middle' }; cover.getRow(r).height = 22;
+  kf.forEach(([l, v, tone], i) => { r++; const a = cover.getCell(r, 2), b = cover.getCell(r, 4); cover.mergeCells(r, 2, r, 3); a.value = l; b.value = v; a.font = { name: 'Calibri', size: 11 }; a.alignment = { indent: 1, vertical: 'middle' }; b.font = { name: 'Calibri', size: 11, bold: true, color: { argb: tone ? tone[1] : XL.navy } }; b.alignment = { horizontal: 'center', vertical: 'middle' }; if (tone || i % 2) { [a, b].forEach(c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: tone ? tone[0] : XL.zebra } }; }); } a.border = b.border = { bottom: { style: 'thin', color: { argb: XL.line } } }; cover.getRow(r).height = 20; });
+  r += 2; const th = ['REPORT TAB', 'WHAT IT SHOWS', 'ROWS']; th.forEach((h, i) => { const c = cover.getCell(r, i + 2); c.value = h; c.font = { name: 'Calibri', size: 11, bold: true, color: { argb: XL.white } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.navy2 } }; c.alignment = { indent: 1, vertical: 'middle', horizontal: i === 2 ? 'center' : 'left' }; }); cover.getRow(r).height = 22;
+  sheets.forEach(({ nm, aoa }, i) => {
+    r++; const info = XL_TABS[nm] || ['', XL.navy], rows = nm === 'Dashboard' ? '' : Math.max(0, aoa.length - 1);
+    const a = cover.getCell(r, 2), b = cover.getCell(r, 3), c = cover.getCell(r, 4);
+    a.value = { text: nm, hyperlink: "#'" + nm + "'!A1" }; a.font = { name: 'Calibri', size: 11, bold: true, underline: true, color: { argb: 'FF1F4E8C' } }; a.alignment = { indent: 1, vertical: 'middle' };
+    b.value = info[0]; b.font = { name: 'Calibri', size: 10.5 }; b.alignment = { vertical: 'middle' }; c.value = rows === '' ? null : rows; c.font = { name: 'Calibri', size: 10.5 }; c.alignment = { horizontal: 'center', vertical: 'middle' };
+    [a, b, c].forEach(x => { x.border = { bottom: { style: 'thin', color: { argb: XL.line } } }; if (i % 2) x.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.zebra } }; });
+    a.border = { left: { style: 'thick', color: { argb: info[1] } }, bottom: { style: 'thin', color: { argb: XL.line } } }; cover.getRow(r).height = 20;
+  });
+  r += 2; cover.mergeCells(r, 2, r, 4); const ft = cover.getCell(r, 2); ft.value = 'Generated ' + new Date().toLocaleString() + '. Colours: red needs action, amber is due soon, green is in order.'; ft.font = { name: 'Calibri', size: 9, italic: true, color: { argb: 'FF5B6577' } };
+  cover.pageSetup = { orientation: 'portrait', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 1, margins: { left: 0.5, right: 0.5, top: 0.6, bottom: 0.6, header: 0.3, footer: 0.3 } };
+  sheets.forEach(({ nm, aoa }) => { const ws = X.addWorksheet(nm.slice(0, 31)); if (nm === 'Dashboard') xlDashboard(ws, aoa, title, meta); else xlSheet(ws, aoa, meta, title, nm); });
+  const buf = await X.xlsx.writeBuffer();
+  download(`${name}-${todayISO()}.xlsx`, new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+}
+function exportXlsx(list, name, scOver) {
+  if (!window.XLSX) return exportCsv(list, name);
+  const wb = buildWb(list, scOver || secs());
+  toast('Building Excel...');
+  loadScript('exceljs.min.js').then(() => proExcel(wb, name, list)).then(() => toast('Excel ready')).catch(e => {
+    const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }); download(`${name}-${todayISO()}.xlsx`, new Blob([out], { type: 'application/octet-stream' })); toast('Plain Excel saved (' + e.message + ')');
+  });
+}
+
 /* ---------- CT register (one line per asset) ---------- */
 function ctRows(list) {
   const rank = a => { const c = ctState(a); return c.k === 'expired' ? 0 : a.ctConfirmed === false && a.ctExpiry ? 1 : c.k === 'soon' ? 2 : c.k === 'none' ? 3 : 4; };
@@ -676,6 +791,7 @@ $('#rEmail').onclick = () => { location.href = 'mailto:?subject=' + encodeURICom
 $('#rCopy').onclick = async () => { try { await navigator.clipboard.writeText(reportText()); toast('Report text copied'); } catch (e) { toast('Copy failed. Select the report and copy manually.'); } };
 const rfile = () => RTYPES[rtype()].label.replace(/[^A-Za-z0-9]+/g, '-').replace(/-$/, '');
 $('#rXlsx').onclick = () => exportXlsx(reportAssets(), rfile());
+if ($('#rXlsxAll')) $('#rXlsxAll').onclick = () => exportXlsx(reportAssets(), 'Fleet-Report-All', new Set(RTYPES.full.sec));
 $('#rCsv').onclick = () => { if (!secs().has('register') && !secs().has('ct') && !secs().has('verify')) return toast('CSV lists assets only. Use Excel for this report.'); exportCsv(reportAssets(), rfile()); };
 
 /* ---------- export ---------- */
@@ -688,9 +804,8 @@ function rows(list) {
     'Audit category': AUDIT[auditOf(a).k].label, 'Sighted on site': a.sighted || a.unrecorded ? 'Yes' : 'No', 'Date sighted': a.sightedDate ? fmtDate(a.sightedDate) : '', 'GCF sticker applied': a.sticker ? 'Yes' : 'No', 'Audit issues': auditOf(a).issues.join('; '), 'Unaccounted reason': auditOf(a).k === 'ghost' ? a.unaccReason : '', 'Duplicate reference': dupIds.has(a.id) ? 'YES' : '', 'Open faults': faultsOf(a).length, 'Faults': faultsOf(a).map(f => f.item + (f.note ? ': ' + f.note : '')).join('; '), 'Notes': a.notes
   }));
 }
-function exportXlsx(list, name) {
-  computeDups(); const sc = secs();
-  if (!window.XLSX) return exportCsv(list, name);
+function buildWb(list, sc) {
+  computeDups();
   const m = repMeta(), wb = XLSX.utils.book_new();
   const DOWN = ['Grounded', 'Awaiting parts', 'In workshop'];
   const cnt = (l, f) => l.filter(f).length;
@@ -758,8 +873,7 @@ function exportXlsx(list, name) {
 
   if (window.AR && AR.extra) AR.extra.sheets(wb, sc);
   if (!wb.SheetNames.length) { const w0 = XLSX.utils.aoa_to_sheet([['Nothing to report for this report type.']]); XLSX.utils.book_append_sheet(wb, w0, 'Report'); }
-  const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-  download(`${name}-${todayISO()}.xlsx`, new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  return wb;
 }
 function exportCsv(list, name) {
   computeDups();
@@ -768,7 +882,7 @@ function exportCsv(list, name) {
   const csv = '﻿' + [keys.map(q).join(','), ...r.map(o => keys.map(k => q(o[k])).join(','))].join('\r\n');
   download(`${name}-${todayISO()}.csv`, new Blob([csv], { type: 'text/csv;charset=utf-8' }));
 }
-$('#dXlsx').onclick = () => exportXlsx(S.assets, 'Asset-Register');
+$('#dXlsx').onclick = () => exportXlsx(S.assets, 'Asset-Register', new Set(RTYPES.full.sec));
 $('#dCsv').onclick = () => exportCsv(S.assets, 'Asset-Register');
 
 /* ---------- backup ---------- */
@@ -1102,7 +1216,9 @@ function renderLive() {
     ${liveTokens.map(t => `<div class="ltoken"><div><b>${esc(t.label || 'Live link')}</b> <span class="muted">created ${esc(fmtDate(t.created_at.slice(0, 10)))}${t.last_used_at ? ', last used ' + esc(fmtDate(t.last_used_at.slice(0, 10))) : ', not used yet'}</span></div>
       ${LIVE_SHEETS.filter(x => !x[2] || office).map(([k, l]) => `<div class="lrow2"><span>${esc(l)}</span><button class="link" data-copy="${esc(liveUrl(t.token, k))}">Copy link</button><button class="link" data-iqy="${esc(liveUrl(t.token, k))}" data-n="${esc(l)}">Excel file</button></div>`).join('')}
       <button class="btn danger" data-rev="${esc(t.token)}">Revoke this link</button></div>`).join('')}
-    <div class="actions"><button class="btn primary" id="liveNew">Create live link</button></div>`;
+    <p class="muted">The live link brings in plain data only, because Excel cannot keep colours and layout when it refreshes. For the formatted workbook with every report on its own tab, use the button below. It is built fresh each time you tap it.</p>
+    <div class="actions"><button class="btn primary" id="liveNew">Create live link</button><button class="btn" id="liveXl">Formatted Excel: all reports</button></div>`;
+  $('#liveXl').onclick = () => exportXlsx(S.assets, 'Fleet-Report-All', new Set(RTYPES.full.sec));
   $('#liveNew').onclick = async () => { try { await rest('POST', 'report_tokens', { label: 'Excel link ' + fmtDate(todayISO()) }, { Prefer: 'return=minimal' }); toast('Link created'); } catch (e) { toast(e.message); } loadLive(); };
   $$('[data-copy]', el).forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); toast('Link copied'); } catch (e) { prompt('Copy this link', b.dataset.copy); } });
   $$('[data-iqy]', el).forEach(b => b.onclick = () => download(`Live-${b.dataset.n.replace(/\s+/g, '-')}.iqy`, new Blob([`WEB\r\n1\r\n${b.dataset.iqy}\r\n`], { type: 'text/plain' })));
@@ -1166,7 +1282,7 @@ $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(
 const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
 window.addEventListener('online', () => { net(); scheduleSync(); }); window.addEventListener('offline', net); net();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
-const APP_VERSION = 'v38';
+const APP_VERSION = 'v39';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   const had = !!navigator.serviceWorker.controller; let shown = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
