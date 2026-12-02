@@ -682,7 +682,7 @@ function xlDashboard(ws, aoa, title, meta) {
 }
 async function proExcel(wb, name, list) {
   const m = repMeta(), title = m.title || 'Fleet Asset Report', meta = [m.company, m.site ? 'Site: ' + m.site : '', 'Date: ' + fmtDate(m.date), m.prepared ? 'Prepared by: ' + m.prepared : ''].filter(Boolean).join('   |   ');
-  const X = new ExcelJS.Workbook(); X.creator = m.prepared || m.company || 'Fleet Asset Register'; X.created = new Date(); X.title = title;
+  const X = new ExcelJS.Workbook(); X.creator = m.prepared || m.company || 'Fleet and Logistics App'; X.created = new Date(); X.title = title;
   const cover = X.addWorksheet('Contents', { views: [{ showGridLines: false }] });
   const names = wb.SheetNames.slice(), sheets = names.map(nm => ({ nm, aoa: XLSX.utils.sheet_to_json(wb.Sheets[nm], { header: 1, defval: '', raw: true }) }));
   // cover
@@ -1269,7 +1269,7 @@ function gate() {
   if (auth) return;
   el.innerHTML = `<form class="lg-box" id="lgForm" autocomplete="on">
     <img src="icons/icon-192.png" alt="" width="72" height="72">
-    <h1>Fleet Asset Register</h1><div class="lg-sub">${esc(S.settings.company || 'GoCongo')} · ${esc(S.settings.site || 'Malambwe')}</div>
+    <h1>Fleet and Logistics App</h1><div class="lg-sub">${esc(S.settings.company || 'GoCongo')} · ${esc(S.settings.site || 'Malambwe')}</div>
     <label>${emailMode ? 'Email' : 'Username'}<input id="lgUser" autocapitalize="none" autocorrect="off" autocomplete="username" ${emailMode ? 'type="email"' : ''}></label>
     ${emailMode ? '<label>Password<input id="lgPin" type="password" autocomplete="current-password"></label>' : `<input id="lgPin" type="hidden"><div class="lg-sub" style="margin-top:2px">Enter your PIN</div>${padHTML()}`}
     <div class="lg-err" id="lgErr" role="alert"></div>
@@ -1395,7 +1395,7 @@ $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(
 const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
 window.addEventListener('online', () => { net(); scheduleSync(); }); window.addEventListener('offline', net); net();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
-const APP_VERSION = 'v46';
+const APP_VERSION = 'v47';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   const had = !!navigator.serviceWorker.controller; let shown = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {

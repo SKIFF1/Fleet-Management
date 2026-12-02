@@ -1,4 +1,4 @@
-# Fleet Asset Register
+# Fleet and Logistics App
 
 Installable PWA for registering trucks, light vehicles and trailers, logging checklist faults and notes, tracking Control Technique expiry, and sending a report (PDF, WhatsApp, email, Excel, CSV).
 

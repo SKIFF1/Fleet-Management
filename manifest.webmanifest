@@ -1,6 +1,6 @@
 {
-  "name": "Fleet Asset Register",
-  "short_name": "Asset Register",
+  "name": "Fleet and Logistics App",
+  "short_name": "Fleet & Logistics",
   "description": "Register trucks, light vehicles and trailers, record faults and notes, and send a report.",
   "start_url": "./",
   "scope": "./",
