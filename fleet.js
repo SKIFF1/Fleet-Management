@@ -740,11 +740,23 @@
     if (sc.has('recon')) add('Trip notes', rows.flatMap(x => (D.tnotes || []).filter(n => n.dispatch_id === x.d.id).map(n => ({ 'Trip ref': x.d.ref, 'When': n.created_at, 'By': n.created_by, 'Note': n.note }))), [16, 20, 16, 70]);
     if (sc.has('timers')) add('Timers', timerItems().map(t => ({ 'Type': t.g, 'Subject': t.who, 'Item': t.what, 'Expiry date': t.date ? fmtDate(t.date) : '', 'Days left': t.d === null ? '' : t.d, 'Status': t.k === 'expired' ? 'EXPIRED' : t.k === 'soon' ? 'Due within 30 days' : t.k === 'ok' ? 'Valid' : 'No date set' })), [12, 30, 36, 14, 10, 20]);
   }
+  const vehOfAsset = a => D.vehicles.find(v => [a.plate, a.gcfNo, a.internalNo].some(x => normReg(x) && normReg(x) === normReg(v.reg)));
+  AR.docDate = (a, type) => {
+    const v = vehOfAsset(a);
+    if (type === 'Controle Technique') return (v ? bestCt(v) : '') && (!a.ctExpiry || (v && bestCt(v) > a.ctExpiry)) ? bestCt(v) : (a.ctExpiry || '');
+    if (!v) return '';
+    return vdocExpiry(v.id, type) || (type === 'Insurance' ? v.insurance_expiry || '' : '');
+  };
+  AR.openTimers = a => {
+    const v = vehOfAsset(a);
+    if (!v) return toast('This asset is not in the fleet yet. In Timers, tap Add vehicles from register.');
+    tQuery = ''; tFilter = 'All'; tOpen.add('v' + v.id); AR.go('timers');
+  };
   AR.extra = { html: extraHTML, text: extraText, sheets: extraSheets };
 
   /* ---------- wiring ---------- */
   AR.onView = view => {
-    if (view === 'trips' || view === 'timers') { paint(); if (AR.auth() && (!D.at || Date.now() - Date.parse(D.at) > 60000) && navigator.onLine) loadAll(true); }
+    if (view === 'trips' || view === 'timers' || view === 'docs') { if (view !== 'docs') paint(); if (AR.auth() && (!D.at || Date.now() - Date.parse(D.at) > 60000) && navigator.onLine) loadAll(true); }
   };
   AR.onAuth = () => { if (AR.auth()) loadAll(true); else { D = Object.assign({}, EMPTY); try { localStorage.removeItem(CK); } catch (e) { /* ignore */ } openId = null; editing = null; paint(); } };
   window.addEventListener('online', () => { if (AR.auth() && ($('#view-trips').hidden === false || $('#view-timers').hidden === false)) loadAll(true); });

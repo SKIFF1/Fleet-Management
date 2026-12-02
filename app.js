@@ -142,6 +142,7 @@ function go(view) {
   if (view === 'register') renderRegister();
   if (view === 'report') renderReport();
   if (view === 'data') renderSync();
+  if (view === 'docs') renderDocs();
   if (view === 'form' && !draft) openForm(null);
   if (window.AR && AR.onView) AR.onView(view);
   window.scrollTo(0, 0);
@@ -561,9 +562,10 @@ function repMeta() {
 
 /* ---------- report types ---------- */
 const RTYPES = {
-  full: { label: 'Full report', title: 'Fleet Asset Register Report', sec: ['summary', 'verify', 'register', 'ct', 'faults', 'dispatch', 'recon', 'timers'] },
+  full: { label: 'Full report', title: 'Fleet Asset Register Report', sec: ['summary', 'verify', 'register', 'ct', 'docreg', 'faults', 'dispatch', 'recon', 'timers'] },
   status: { label: 'Asset status report', title: 'Asset Status Report', sec: ['summary', 'register', 'faults'] },
-  compliance: { label: 'Compliance report', title: 'Fleet Compliance Report', sec: ['verify', 'ct', 'timers'] },
+  compliance: { label: 'Compliance report', title: 'Fleet Compliance Report', sec: ['verify', 'ct', 'docreg', 'timers'] },
+  docs: { label: 'Document register report', title: 'Asset Document Register', sec: ['docreg'] },
   expiries: { label: 'CT and expiries report', title: 'CT and Document Expiry Report', sec: ['ct', 'timers'] },
   dispatch: { label: 'Dispatch report', title: 'Dispatch Report', sec: ['dispatch'] },
   recon: { label: 'Trip expenses and recon report', title: 'Trip Expenses and Reconciliation Report', sec: ['recon'] }
@@ -610,13 +612,13 @@ const XL = { navy: 'FF14213D', navy2: 'FF1F3157', gold: 'FFB8892B', goldSoft: 'F
   bad: ['FFFDE4E4', 'FF9B1C1C'], warn: ['FFFFF4D6', 'FF7A5200'], ok: ['FFE2F4E6', 'FF1E6B34'], info: ['FFE3ECF9', 'FF1F4E8C'] };
 const XL_TABS = {
   'Dashboard': ['Summary of the register, CT and site verification', XL.navy], 'Trucks': ['Trucks: full register', 'FF2B5FA8'], 'Light vehicles': ['Light vehicles: full register', 'FF2B5FA8'], 'Trailers': ['Trailers: full register', 'FF2B5FA8'],
-  'Site verification': ['Verified, action needed, unrecorded and ghost records', 'FFB8892B'], 'CT register': ['Controle Technique, one line per asset', 'FFB8892B'], 'Open faults': ['Faults still open on each asset', 'FFB3261E'],
+  'Site verification': ['Verified, action needed, unrecorded and ghost records', 'FFB8892B'], 'CT register': ['Controle Technique, one line per asset', 'FFB8892B'], 'Document register': ['Originals and copies held, one line per document', 'FF2E7D4F'], 'Open faults': ['Faults still open on each asset', 'FFB3261E'],
   'Weekly schedule': ['Dispatches planned for the selected week, with recon flags', 'FF2E7D4F'], 'Pre-dispatch checks': ['Readiness of each planned dispatch', 'FF2E7D4F'], 'Check results': ['Every vehicle and document check result', 'FF2E7D4F'],
   'Trip recon': ['Cash given, expenses, returned and variance per trip', 'FF6A3FA0'], 'Trip expenses': ['Every expense, with or without proof of payment', 'FF6A3FA0'], 'Trip notes': ['Notes captured on trips', 'FF6A3FA0'], 'Timers': ['Expiry timers for vehicles, trailers and drivers', 'FFA96A0B']
 };
 function xlTone(text) {
   const t = String(text).trim();
-  if (/^(expired|no pop|not yet|no ct on file|no date|ghost|fail|grounded|awaiting parts|in workshop|declared with variance|not uploaded|missing|unrecorded)/i.test(t)) return XL.bad;
+  if (/^(expired|no pop|not yet|no ct on file|no date|ghost|fail|grounded|awaiting parts|in workshop|declared with variance|not uploaded|missing|unrecorded|not on file)/i.test(t) || /^no$/i.test(t)) return XL.bad;
   if (/^(due|recon open|running with defects|action|not checked|registered, not confirmed|soon|expires|not inspected|standby)/i.test(t)) return XL.warn;
   if (/^(valid|ok|pass|yes|reconciled|operational|verified|compliant|with pop|on file|ready)/i.test(t)) return XL.ok;
   return null;
@@ -649,7 +651,8 @@ function xlSheet(ws, aoa, meta, title, sheetName) {
     }
   });
   widths.forEach((w, i) => { ws.getColumn(i + 1).width = Math.max(9, w); });
-  ws.views = [{ state: 'frozen', ySplit: H, xSplit: 0, showGridLines: false }];
+  let fx = 0; while (fx < 4 && n > 8 && /^(GCF No|Internal No|Plate|Description)$/.test(String(hdr[fx]))) fx++;
+  ws.views = [{ state: 'frozen', ySplit: H, xSplit: fx, showGridLines: false }];
   if (aoa.length > 1) ws.autoFilter = { from: { row: H, column: 1 }, to: { row: H + aoa.length - 1, column: n } };
   ws.pageSetup = { orientation: n > 7 ? 'landscape' : 'portrait', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.4, right: 0.4, top: 0.6, bottom: 0.6, header: 0.3, footer: 0.3 }, printTitlesRow: H + ':' + H };
   ws.headerFooter = { oddHeader: '&L&"Calibri,Bold"' + title.replace(/&/g, '&&') + '&R&D', oddFooter: '&L' + sheetName.replace(/&/g, '&&') + '&CPage &P of &N&R' + meta.replace(/&/g, '&&').slice(0, 60) };
@@ -735,6 +738,76 @@ function ctRegisterHTML(list) {
     </tbody></table>`;
 }
 
+/* ---------- document register (originals and copies held, per asset) ---------- */
+const DOC_NODATE = ['Registration (carte grise)', "Demande d'immatriculation"];
+const docTypesOf = a => a.cat === 'Trailer' ? ["Demande d'immatriculation", 'Transport route authorization', 'Insurance', 'Controle Technique', 'Carte de stationnement', 'Vignette (impôt + TSCR)']
+  : ['Registration (carte grise)'].concat(a.cat === 'Light vehicle' ? [] : ['Transport route authorization'], ['Insurance', 'Controle Technique', 'Carte de stationnement', 'Vignette (impôt + TSCR)']);
+const DOC_SHORT = { 'Registration (carte grise)': 'Carte grise', "Demande d'immatriculation": 'Demande', 'Transport route authorization': 'Route auth.', 'Insurance': 'Insurance', 'Controle Technique': 'CT', 'Carte de stationnement': 'Stationnement', 'Vignette (impôt + TSCR)': 'Vignette' };
+const dhOf = (a, t) => (a.dh && a.dh[t]) || {};
+function docDateOf(a, t) {
+  if (DOC_NODATE.includes(t)) return '';
+  try { return (window.AR && AR.docDate && AR.docDate(a, t)) || (t === 'Controle Technique' ? a.ctExpiry || '' : ''); } catch (e) { return t === 'Controle Technique' ? a.ctExpiry || '' : ''; }
+}
+function docInfo(a, t) {
+  const date = docDateOf(a, t), h = dhOf(a, t), nd = DOC_NODATE.includes(t);
+  const d = date ? daysTo(date) : null;
+  const k = nd ? 'nd' : !date ? 'none' : d < 0 ? 'expired' : d <= 30 ? 'soon' : 'ok';
+  const txt = nd ? '' : !date ? 'No date' : d < 0 ? `Expired ${-d} d ago` : `${fmtDate(date)} · ${d} d`;
+  return { t, date, d, k, txt, o: !!h.o, c: !!h.c, cls: k === 'expired' || k === 'none' ? 'bad' : k === 'soon' ? 'warn' : k === 'ok' ? 'ok' : 'mute' };
+}
+function docStats(a) {
+  const rows = docTypesOf(a).map(t => docInfo(a, t));
+  return { rows, n: rows.length, o: rows.filter(r => r.o).length, c: rows.filter(r => r.c).length, complete: rows.every(r => r.o && r.c), bad: rows.filter(r => r.k === 'expired' || r.k === 'none').length };
+}
+const dui = { q: '', cat: 'All', f: 'All', open: new Set() };
+function renderDocs() {
+  const el = $('#view-docs'); if (!el) return;
+  const rw = canEdit();
+  const all = S.assets.slice().sort((x, y) => idLabel(x).localeCompare(idLabel(y), undefined, { numeric: true }));
+  const st = new Map(all.map(a => [a.id, docStats(a)]));
+  const T = all.reduce((t, a) => { const s = st.get(a.id); t.n += s.n; t.o += s.o; t.c += s.c; t.complete += s.complete ? 1 : 0; t.bad += s.bad; return t; }, { n: 0, o: 0, c: 0, complete: 0, bad: 0 });
+  const q = dui.q.trim().toLowerCase();
+  const list = all.filter(a => (dui.cat === 'All' || a.cat === dui.cat) && (dui.f === 'All' || (dui.f === 'complete') === st.get(a.id).complete) && (!q || [a.gcfNo, a.internalNo, a.plate, a.description].some(x => String(x || '').toLowerCase().includes(q))));
+  el.innerHTML = `<div class="tiles dash">
+      <div class="tile"><b>${T.complete}/${all.length}</b><span>Complete sets</span></div>
+      <div class="tile"><b>${T.o}/${T.n}</b><span>Originals held</span></div>
+      <div class="tile"><b>${T.c}/${T.n}</b><span>Copies held</span></div>
+      <div class="tile ${T.bad ? 'bad' : ''}"><b>${T.bad}</b><span>Expired or no date</span></div></div>
+    <p class="muted">Tick what you physically hold for each asset. Dates come from Timers, so an update there shows here.${rw ? '' : ' View only for your role.'}</p>
+    <div class="toolbar"><input id="dq" type="search" placeholder="Search asset, plate, description" value="${esc(dui.q)}" autocomplete="off"></div>
+    <div class="chips">${['All', ...CATS].map(c => `<button class="chip ${dui.cat === c ? 'on' : ''}" data-dcat="${c}">${c}</button>`).join('')}${[['All', 'Any'], ['incomplete', 'Incomplete'], ['complete', 'Complete']].map(([v, l]) => `<button class="chip ${dui.f === v ? 'on' : ''}" data-df="${v}">${l}</button>`).join('')}</div>
+    <div class="docs-list">${list.length ? list.map(a => {
+      const s = st.get(a.id), open = dui.open.has(a.id), pct = s.n ? Math.round((s.o + s.c) / (2 * s.n) * 100) : 0;
+      return `<div class="dcard ${s.complete ? 'ok' : s.bad ? 'bad' : 'warn'}"><button class="dhead" data-dopen="${a.id}"><span class="dt"><b>${esc(idLabel(a))}</b>${a.plate ? `<span class="plate">${esc(a.plate)}</span>` : ''}<span class="muted">${esc(a.cat)}</span></span><span class="dsum">O ${s.o}/${s.n} · C ${s.c}/${s.n}${s.bad ? ` · <b class="t-bad">${s.bad} date${s.bad > 1 ? 's' : ''}</b>` : ''}</span><span class="bar"><i style="width:${pct}%"></i></span></button>
+        ${open ? `<div class="dbody">${s.rows.map(r => `<div class="drow"><div class="dn">${esc(r.t)}${r.txt ? `<div class="pill ${r.cls}">${esc(r.txt)}</div>` : ''}</div>
+            <button class="tgl ${r.o ? 'on' : ''}" data-dtg="${a.id}" data-t="${esc(r.t)}" data-k="o" ${rw ? '' : 'disabled'}>${r.o ? '&#10003; ' : ''}Original</button><button class="tgl ${r.c ? 'on' : ''}" data-dtg="${a.id}" data-t="${esc(r.t)}" data-k="c" ${rw ? '' : 'disabled'}>${r.c ? '&#10003; ' : ''}Copy</button></div>`).join('')}
+          <div class="row">${rw ? `<button class="btn" data-dall="${a.id}" data-k="o">All originals</button><button class="btn" data-dall="${a.id}" data-k="c">All copies</button><button class="btn" data-dclr="${a.id}">Clear</button>` : ''}<button class="btn" data-dtim="${a.id}">Open in Timers</button></div></div>` : ''}</div>`;
+    }).join('') : '<div class="empty">No assets match.</div>'}</div>`;
+  const qi = $('#dq'); qi.oninput = () => { dui.q = qi.value; const pos = qi.selectionStart; renderDocs(); const n = $('#dq'); n.focus(); n.setSelectionRange(pos, pos); };
+  const touch = (a, fn) => { if (!canEdit()) return; a.dh = a.dh || {}; fn(a.dh); a.updated = new Date().toISOString(); save(); scheduleSync(); renderDocs(); };
+  $$('[data-dcat]', el).forEach(b => b.onclick = () => { dui.cat = b.dataset.dcat; renderDocs(); });
+  $$('[data-df]', el).forEach(b => b.onclick = () => { dui.f = b.dataset.df; renderDocs(); });
+  $$('[data-dopen]', el).forEach(b => b.onclick = () => { const id = b.dataset.dopen; dui.open.has(id) ? dui.open.delete(id) : dui.open.add(id); renderDocs(); });
+  $$('[data-dtg]', el).forEach(b => b.onclick = () => { const a = S.assets.find(x => x.id === b.dataset.dtg); if (a) touch(a, dh => { const o = dh[b.dataset.t] = Object.assign({}, dh[b.dataset.t]); o[b.dataset.k] = !o[b.dataset.k]; }); });
+  $$('[data-dall]', el).forEach(b => b.onclick = () => { const a = S.assets.find(x => x.id === b.dataset.dall); if (a) touch(a, dh => docTypesOf(a).forEach(t => { dh[t] = Object.assign({}, dh[t], { [b.dataset.k]: true }); })); });
+  $$('[data-dclr]', el).forEach(b => b.onclick = () => { const a = S.assets.find(x => x.id === b.dataset.dclr); if (a && confirm('Clear all ticks for this asset?')) touch(a, dh => { Object.keys(dh).forEach(k => delete dh[k]); }); });
+  $$('[data-dtim]', el).forEach(b => b.onclick = () => { const a = S.assets.find(x => x.id === b.dataset.dtim); if (a && window.AR && AR.openTimers) AR.openTimers(a); });
+}
+function docRegHTML(list) {
+  if (!list.length) return '';
+  const rows = list.map(a => ({ a, s: docStats(a) }));
+  const T = rows.reduce((t, { s }) => ({ n: t.n + s.n, o: t.o + s.o, c: t.c + s.c, comp: t.comp + (s.complete ? 1 : 0), bad: t.bad + s.bad }), { n: 0, o: 0, c: 0, comp: 0, bad: 0 });
+  const cell = r => r.t === undefined ? '' : `<td class="dhc"><span class="dh ${r.o ? 'y' : 'n'}">O</span><span class="dh ${r.c ? 'y' : 'n'}">C</span>${r.txt ? `<div class="t-${r.cls}">${esc(r.k === 'none' ? 'No date' : r.date ? fmtDate(r.date) : '')}</div>` : ''}</td>`;
+  return `<h4>Document register (originals and copies held)</h4>
+    <div class="sumgrid"><div><b>${T.comp}/${rows.length}</b><span>Complete sets</span></div><div><b>${T.o}/${T.n}</b><span>Originals held</span></div><div><b>${T.c}/${T.n}</b><span>Copies held</span></div><div><b>${T.n - T.o}</b><span>Originals missing</span></div><div><b>${T.bad}</b><span>Expired or no date</span></div></div>
+    <p class="muted">O = original held, C = copy held. Green = held, red = not held. Dates are the expiry dates in Timers.</p>
+    ${CATS.map(cat => { const l = rows.filter(r => r.a.cat === cat); if (!l.length) return ''; const cols = [...new Set(l.flatMap(r => docTypesOf(r.a)))]; return `<h5>${esc(cat)} (${l.length})</h5><table class="dtbl"><thead><tr><th>Asset</th><th>Plate</th>${cols.map(c => `<th>${esc(DOC_SHORT[c] || c)}</th>`).join('')}<th>Held</th></tr></thead><tbody>
+      ${l.map(({ a, s }) => `<tr><td>${esc(idLabel(a))}</td><td>${esc(a.plate)}</td>${cols.map(c => { const r = s.rows.find(x => x.t === c); return r ? cell(r) : '<td class="dhc muted">n/a</td>'; }).join('')}<td><b class="${s.complete ? 't-ok' : 't-bad'}">${s.o}/${s.n} · ${s.c}/${s.n}</b></td></tr>`).join('')}</tbody></table>`; }).join('')}`;
+}
+function docRows(list) {
+  return list.flatMap(a => docStats(a).rows.map(r => ({ 'GCF No': a.gcfNo, 'Internal No': a.internalNo, 'Plate': a.plate, 'Description': a.description, 'Category': a.cat, 'Document': r.t, 'Original held': r.o ? 'Yes' : 'No', 'Copy held': r.c ? 'Yes' : 'No', 'Expiry date': r.date ? fmtDate(r.date) : '', 'Days left': r.d === null ? '' : r.d, 'Status': r.k === 'nd' ? (r.o || r.c ? 'On file' : 'Not on file') : r.k === 'none' ? 'No date' : r.k === 'expired' ? 'EXPIRED' : r.k === 'soon' ? 'Due within 30 days' : 'Valid' })));
+}
+
 function reportHTML() {
   computeDups();
   const sc = secs(), m = repMeta(), list = reportAssets(), sm = summary(list), vc = auditCounts(list);
@@ -771,6 +844,7 @@ function reportHTML() {
   </tbody></table>` : '<p class="muted">No assets in the register yet.</p>'}
   ` : ''}
   ${sc.has('ct') ? ctRegisterHTML(list) : ''}
+  ${sc.has('docreg') ? docRegHTML(list) : ''}
   ${sc.has('faults') && detail.length ? `<h4>Faults and notes</h4>` + detail.map(a => {
     const fs = faultsOf(a), cls = STATUS_CLASS[a.status] || 'mute';
     return `<div class="blk">
@@ -795,6 +869,7 @@ function reportText() {
   L.push('');
   if (sc.has('summary')) L.push(`Assets: ${sm.total} | Operational: ${sm.ok} | Defects/down: ${sm.def + sm.down} | Open faults: ${sm.faults} | CT missing/expired: ${sm.ctBad}`);
   if (sc.has('ct')) { const cr = ctRows(list).filter(r => r.cls !== 'ok'); if (cr.length) { L.push(`*CT register: attention (${cr.length})*`); cr.forEach(r => L.push(`- ${idLabel(r.a)}${r.a.plate ? ' ' + r.a.plate : ''}: ${r.status}${r.a.ctExpiry ? ' ' + fmtDate(r.a.ctExpiry) : ''}`)); L.push(''); } }
+  if (sc.has('docreg')) { const ds = list.map(a => ({ a, s: docStats(a) })); L.push(`*Document register:* Complete sets ${ds.filter(x => x.s.complete).length}/${ds.length} | Originals held ${ds.reduce((n, x) => n + x.s.o, 0)}/${ds.reduce((n, x) => n + x.s.n, 0)} | Copies held ${ds.reduce((n, x) => n + x.s.c, 0)}/${ds.reduce((n, x) => n + x.s.n, 0)}`); ds.filter(x => !x.s.complete).forEach(x => L.push(`- ${idLabel(x.a)}${x.a.plate ? ' ' + x.a.plate : ''}: missing ${x.s.rows.filter(r => !r.o).map(r => DOC_SHORT[r.t] + ' (orig)').concat(x.s.rows.filter(r => !r.c).map(r => DOC_SHORT[r.t] + ' (copy)')).join(', ')}`)); L.push(''); }
   if (sc.has('verify')) { const ac = auditCounts(list); L.push(`*Site verification:* Compliant ${ac.ok} | Action needed ${ac.action} | Unrecorded ${ac.unrecorded} | Ghost ${ac.ghost}`); L.push(''); }
   if (sc.has('register')) CATS.forEach(cat => {
     const l = list.filter(a => a.cat === cat); if (!l.length) return;
@@ -900,6 +975,7 @@ function buildWb(list, sc) {
   // CT register
   if (sc.has('ct')) { const cr = ctRows(list).map(({ a, c, status }) => ({ 'GCF No': a.gcfNo, 'Internal No': a.internalNo, 'Plate': a.plate, 'Description': a.description, 'Category': a.cat, 'Site': a.site, 'CT certificate no': a.ctNo, 'CT issue date': a.ctIssue ? fmtDate(a.ctIssue) : '', 'CT expiry date': a.ctExpiry ? fmtDate(a.ctExpiry) : '', 'Days left': c.d === null ? '' : c.d, 'Status': status, 'CT sticker on vehicle': a.ctSticker ? 'Yes' : 'No', 'Sighted on site': a.sighted || a.unrecorded ? 'Yes' : 'No', 'Confirmed': a.ctConfirmed === false ? 'NOT YET' : 'Yes' }));
     const wc = XLSX.utils.json_to_sheet(cr.length ? cr : [{ Note: 'No assets' }]); wc['!cols'] = [10, 12, 14, 26, 14, 14, 18, 13, 13, 9, 24, 12, 12, 11].map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, wc, 'CT register'); }
+  if (sc.has('docreg')) { const dr = docRows(list); const wd = XLSX.utils.json_to_sheet(dr.length ? dr : [{ Note: 'No assets' }]); wd['!cols'] = [10, 12, 14, 26, 14, 32, 13, 11, 13, 9, 20].map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, wd, 'Document register'); }
   // Faults
   const fl = []; list.forEach(a => faultsOf(a).forEach(f => fl.push({ 'Category': a.cat, 'GCF No': a.gcfNo, 'Internal No': a.internalNo, 'Plate': a.plate, 'Description': a.description, 'Checklist item': f.item, 'Fault detail': f.note })));
   const wf = XLSX.utils.json_to_sheet(fl.length ? fl : [{ 'Note': 'No open faults' }]);
@@ -1319,7 +1395,7 @@ $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(
 const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
 window.addEventListener('online', () => { net(); scheduleSync(); }); window.addEventListener('offline', net); net();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
-const APP_VERSION = 'v43';
+const APP_VERSION = 'v46';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   const had = !!navigator.serviceWorker.controller; let shown = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -1334,7 +1410,7 @@ if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
 window.AR = {
   auth: () => auth, ensureToken, get SB_URL() { return SB_URL; }, get SB_KEY() { return SB_KEY; }, toast, esc, fmtDate, todayISO, daysTo, download,
   assets: () => S.assets, go,
-  refreshReport: () => { if (current === 'report') renderReport(); },
+  refreshReport: () => { if (current === 'report') renderReport(); if (current === 'docs') renderDocs(); },
 };
 
 /* ---------- start ---------- */

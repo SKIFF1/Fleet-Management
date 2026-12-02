@@ -432,3 +432,42 @@ body.r-disp #addDrv, body.r-disp #addTrn, body.r-disp #ddel, body.r-disp #mdel, 
 body.r-view #view-form input, body.r-view #view-form select, body.r-view #view-form textarea, body.r-disp #view-form input, body.r-disp #view-form select, body.r-disp #view-form textarea { pointer-events: none; opacity: .75; }
 body.r-none main > section.view { display: none !important; }
 body.r-none main::before { content: 'This account has no access yet. Ask an administrator to give it a role.'; display: block; padding: 30px 12px; color: var(--bad); font-weight: 700; }
+
+/* document register */
+.docs-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.dcard { background: var(--paper); border: 1px solid var(--line); border-left: 4px solid var(--warn); border-radius: 6px; }
+.dcard.ok { border-left-color: var(--ok); } .dcard.bad { border-left-color: var(--bad); }
+.dhead { width: 100%; text-align: left; background: none; border: 0; padding: 8px 10px; display: grid; gap: 4px; }
+.dhead .dt { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; } .dhead .dt b { font-family: var(--serif); color: var(--navy); font-size: 15px; }
+.dhead .dsum { font-size: 12px; color: var(--mute); }
+.dhead .bar { height: 5px; background: #e3e7ee; border-radius: 3px; overflow: hidden; display: block; } .dhead .bar i { display: block; height: 100%; background: var(--ok); }
+.dbody { padding: 2px 10px 10px; border-top: 1px solid var(--line); }
+.drow { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; align-items: center; padding: 6px 0; border-bottom: 1px dashed var(--line); }
+.drow .dn { font-size: 13px; font-weight: 600; } .drow .pill { margin-top: 2px; font-weight: 600; }
+.tgl { border: 1px solid #b9bfce; background: #fff; border-radius: 6px; min-height: 38px; padding: 4px 10px; font-size: 12.5px; font-weight: 700; }
+.tgl.on { background: var(--ok); border-color: var(--ok); color: #fff; } .tgl:disabled { opacity: .6; }
+@media (min-width: 720px) { .docs-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; } }
+@media (min-width: 1360px) { .docs-list { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.rep .dtbl td.dhc { text-align: center; white-space: nowrap; font-size: 11px; } .rep .dtbl th { font-size: 11px; }
+.dh { display: inline-block; width: 18px; height: 18px; line-height: 18px; margin: 0 1px; border-radius: 3px; font-size: 10px; font-weight: 800; color: #fff; text-align: center; }
+.dh.y { background: var(--ok); } .dh.n { background: var(--bad); }
+@media print { .dh { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+
+/* frozen identity columns in the register table: asset, plate, type, description stay put while the rest scrolls */
+@media (min-width: 720px) {
+  .atbl th:nth-child(n+4):nth-child(-n+6), .atbl td:nth-child(n+4):nth-child(-n+6) { display: table-cell; }
+}
+@media (min-width: 720px) {
+  .atbl { border-collapse: separate; border-spacing: 0; }
+  .atbl tbody tr { background: var(--paper); box-shadow: none !important; } .atbl tbody tr:nth-child(even) { background: #f6f8fb; } .atbl tbody tr:hover { background: #eaf0f8; }
+  .atbl th:nth-child(-n+5), .atbl td:nth-child(-n+5) { position: sticky; z-index: 2; background: inherit; }
+  .atbl th:nth-child(-n+5) { z-index: 4; background: var(--navy); }
+  .atbl th:nth-child(1), .atbl td:nth-child(1) { left: 0; min-width: 38px; max-width: 38px; }
+  .atbl th:nth-child(2), .atbl td:nth-child(2) { left: 38px; min-width: 135px; max-width: 135px; }
+  .atbl th:nth-child(3), .atbl td:nth-child(3) { left: 173px; min-width: 100px; max-width: 100px; }
+  .atbl th:nth-child(4), .atbl td:nth-child(4) { left: 273px; min-width: 100px; max-width: 100px; }
+  .atbl th:nth-child(5), .atbl td:nth-child(5) { left: 373px; min-width: 170px; max-width: 170px; overflow: hidden; text-overflow: ellipsis; box-shadow: 3px 0 4px -2px rgba(20, 30, 60, .25); }
+  .atbl .c-desc { max-width: 170px; }
+  .atbl td:first-child { box-shadow: inset 4px 0 0 var(--navy); }
+  .atbl tr.s-warn td:first-child { box-shadow: inset 4px 0 0 var(--warn); } .atbl tr.s-bad td:first-child { box-shadow: inset 4px 0 0 var(--bad); } .atbl tr.s-ok td:first-child { box-shadow: inset 4px 0 0 var(--ok); } .atbl tr.s-info td:first-child { box-shadow: inset 4px 0 0 var(--info); } .atbl tr.s-mute td:first-child { box-shadow: inset 4px 0 0 #98a1b3; }
+}
