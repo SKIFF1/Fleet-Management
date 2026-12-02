@@ -354,12 +354,10 @@
   function docRows(label, v) {
     if (!v) return '';
     const chipFor = (txt, iso) => { const t = timerCls(iso); return `<div class="plrow"><span>${esc(txt)}</span>${iso ? `<span class="pill ${t.cls}">${esc(fmtDate(iso))} · ${esc(t.txt)}</span>` : '<span class="pill bad">No date on file</span>'}</div>`; };
-    if (label === 'Trailer') {
-      const td = (editing && editing.td) || {};
-      const dateRow = item => `<div class="plrow"><span>${esc(item)}</span><input type="date" class="tdate" data-td="${v.id}|${esc(item)}" value="${esc(td[v.id + '|' + item] || '')}" aria-label="${esc(item)} expiry"></div>`;
-      return `<div class="plgrp"><b>Trailer</b> ${esc(vlabel(v))}${dateRow('Transport route authorization')}<div class="plrow"><span>Demande d'immatriculation</span><span class="muted">check the paper copy</span></div>${chipFor('Insurance', v.insurance_expiry)}${chipFor('Controle Technique', v.cof_expiry)}${dateRow('Carte de stationnement')}${dateRow('Vignette (impôt + TSCR)')}<div class="muted">Enter the expiry date of each document you hold.</div></div>`;
-    }
-    return `<div class="plgrp"><b>${esc(label)}</b> ${esc(vlabel(v))}${chipFor('Insurance', v.insurance_expiry)}${chipFor('Control technique (CT)', v.cof_expiry)}${chipFor('Road licence / tax', v.licence_expiry)}<div class="plrow"><span>Registration (carte grise)</span><span class="muted">check the paper copy</span></div></div>`;
+    const td = (editing && editing.td) || {};
+    const dateRow = item => `<div class="plrow"><span>${esc(item)}</span><input type="date" class="tdate" data-td="${v.id}|${esc(item)}" value="${esc(td[v.id + '|' + item] || '')}" aria-label="${esc(item)} expiry"></div>`;
+    const paper = txt => `<div class="plrow"><span>${esc(txt)}</span><span class="muted">check the paper copy</span></div>`;
+    return `<div class="plgrp"><b>${esc(label)}</b> ${esc(vlabel(v))}${label === 'Horse' ? paper('Registration (carte grise)') : paper("Demande d'immatriculation")}${dateRow('Transport route authorization')}${chipFor('Insurance', v.insurance_expiry)}${chipFor('Controle Technique', v.cof_expiry)}${dateRow('Carte de stationnement')}${dateRow('Vignette (impôt + TSCR)')}<div class="muted">Enter the expiry date of each document you hold.</div></div>`;
   }
   function planPanelHTML(f, tr) {
     const dr = drv(+f.driver_id), hv = veh(+f.vehicle_id);
