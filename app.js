@@ -276,7 +276,8 @@ $('#list').addEventListener('click', e => {
     else a.sticker = !a.sticker;
     a.updated = new Date().toISOString(); save(); scheduleSync(); renderRegister(); return;
   }
-  const ed = e.target.closest('[data-edit]'); if (ed) { openForm(ed.dataset.edit); return; }
+  if (e.target.closest('[data-pick], .c-pick')) return;
+  const ed = e.target.closest('[data-edit]'); if (ed) { askOpen(ed.dataset.edit); return; }
 });
 $('#list').addEventListener('change', e => {
   const p = e.target.dataset.pick; if (!p) return;
@@ -304,14 +305,14 @@ $('#selNone').onclick = () => { S.sel = []; save(); renderRegister(); };
 let draft = null, editing = false;
 function fillSelect(el, opts, val) { el.innerHTML = opts.map(o => `<option value="${esc(o)}" ${o === val ? 'selected' : ''}>${esc(o || 'Not set')}</option>`).join(''); }
 
-function openForm(id) {
+function openForm(id, ro) {
   const ex = id && S.assets.find(a => a.id === id);
   editing = !!ex;
   draft = ex ? JSON.parse(JSON.stringify(ex)) : blank();
   current = 'form';
   $$('.view').forEach(v => v.hidden = v.id !== 'view-form');
   $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.go === 'form'));
-  $('#formTitle').textContent = editing ? 'Edit ' + idLabel(draft) : 'Add asset';
+  $('#formTitle').textContent = ro ? 'View ' + idLabel(draft) : editing ? 'Edit ' + idLabel(draft) : 'Add asset';
   $('#delBtn').hidden = !editing;
   $('#saveAdd').hidden = editing;
   fillSelect($('#f-cat'), CATS, draft.cat);
@@ -323,7 +324,22 @@ function openForm(id) {
   });
   fillSelect($('#f-unaccReason'), ['', ...GHOST_REASONS], draft.unaccReason || ''); auditHint();
   fillRefInputs(); renderChecklist(); ctHint(); { const dn = $('#dupNote'); if (dn) { dn.hidden = true; dn.innerHTML = ''; } }
+  const view = !!ro && editing;
+  $$('#form input, #form select, #form textarea, #form button').forEach(e => { e.disabled = view; });
+  const fa = $('#form .form-actions'); if (fa) fa.hidden = view;
+  const rb = $('#roBar'); rb.hidden = !view;
+  rb.innerHTML = view ? `<span>Viewing only. Nothing here can be changed.</span>${canEdit() ? '<button class="btn primary" id="roEdit" type="button">Edit details</button>' : ''}` : '';
+  if (view && canEdit()) $('#roEdit').onclick = () => openForm(draft.id);
   window.scrollTo(0, 0);
+}
+function askOpen(id) {
+  const a = S.assets.find(x => x.id === id); if (!a) return;
+  if (!canEdit()) return openForm(id, true);
+  openModal2(`<h3>${esc(idLabel(a))}${a.plate ? ' · ' + esc(a.plate) : ''}</h3><p class="muted">${esc(a.cat)}${a.description ? ' · ' + esc(a.description) : ''}</p>
+    <div class="row"><button class="btn primary" id="askView" type="button">View details</button><button class="btn" id="askEdit" type="button">Edit details</button><button class="btn" id="askNo" type="button">Cancel</button></div>`);
+  $('#askView').onclick = () => { closeModal(); openForm(id, true); };
+  $('#askEdit').onclick = () => { closeModal(); openForm(id); };
+  $('#askNo').onclick = closeModal;
 }
 function auditHint() { const au = auditOf(draft); $('#auditHint').innerHTML = `<span class="pill ${AUDIT[au.k].cls}">${esc(AUDIT[au.k].label)}</span> ${esc(AUDIT[au.k].def)}${au.issues.length && au.k !== 'ghost' ? '. Needs: ' + esc(au.issues.join(', ')) : ''}`; }
 function ctHint() {
@@ -1397,7 +1413,7 @@ $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(
 const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
 window.addEventListener('online', () => { net(); scheduleSync(); }); window.addEventListener('offline', net); net();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
-const APP_VERSION = 'v49';
+const APP_VERSION = 'v51';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   const had = !!navigator.serviceWorker.controller; let shown = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
