@@ -310,6 +310,7 @@
     const sync = captureForm;
     const panel = () => { sync(); $('#planPanel', el).innerHTML = planPanelHTML(f, tr); };
     panel(); $$('[data-t=vehicle_id],[data-tr],[data-t=driver_id]', el).forEach(x => x.addEventListener('change', panel));
+    $('#planPanel', el).addEventListener('change', e => { const k = e.target.dataset && e.target.dataset.td; if (k) { editing.td = editing.td || {}; editing.td[k] = e.target.value; } });
     $('#fCancel').onclick = () => { editing = null; renderTrips(); };
     $('#addLine').onclick = () => { sync(); lines.push({ product: '', description: '', quantity: '', unit: 't', weight_t: '' }); renderForm(el); };
     $$('[data-rl]', el).forEach(b => b.onclick = () => { sync(); lines.splice(+b.dataset.rl, 1); renderForm(el); });
@@ -339,7 +340,7 @@
           let bad = 0;
           for (const r of rows) {
             if ((r.subject_type === 'Horse' && !c.horseDocs) || (r.subject_type === 'Trailer' && !c.trailerDocs) || r.subject_type === 'Driver') continue;
-            try { await rpc('set_doc_check', { p_id: r.id, p_status: 'Pass', p_expiry: r.expiry_date || '', p_note: '', p_at: stamp() }); } catch (e) { bad++; }
+            const typed = (editing.td || {})[r.subject_id + '|' + r.item]; try { await rpc('set_doc_check', { p_id: r.id, p_status: 'Pass', p_expiry: r.expiry_date || typed || '', p_note: '', p_at: stamp() }); } catch (e) { bad++; }
           }
           if (bad) note = ` ${bad} document${bad > 1 ? 's' : ''} could not be confirmed (expired or no date). Fix them in the trip.`;
         }
@@ -353,6 +354,11 @@
   function docRows(label, v) {
     if (!v) return '';
     const chipFor = (txt, iso) => { const t = timerCls(iso); return `<div class="plrow"><span>${esc(txt)}</span>${iso ? `<span class="pill ${t.cls}">${esc(fmtDate(iso))} · ${esc(t.txt)}</span>` : '<span class="pill bad">No date on file</span>'}</div>`; };
+    if (label === 'Trailer') {
+      const td = (editing && editing.td) || {};
+      const dateRow = item => `<div class="plrow"><span>${esc(item)}</span><input type="date" class="tdate" data-td="${v.id}|${esc(item)}" value="${esc(td[v.id + '|' + item] || '')}" aria-label="${esc(item)} expiry"></div>`;
+      return `<div class="plgrp"><b>Trailer</b> ${esc(vlabel(v))}${dateRow('Transport route authorization')}<div class="plrow"><span>Demande d'immatriculation</span><span class="muted">check the paper copy</span></div>${chipFor('Insurance', v.insurance_expiry)}${chipFor('Controle Technique', v.cof_expiry)}${dateRow('Carte de stationnement')}${dateRow('Vignette (impôt + TSCR)')}<div class="muted">Enter the expiry date of each document you hold.</div></div>`;
+    }
     return `<div class="plgrp"><b>${esc(label)}</b> ${esc(vlabel(v))}${chipFor('Insurance', v.insurance_expiry)}${chipFor('Control technique (CT)', v.cof_expiry)}${chipFor('Road licence / tax', v.licence_expiry)}<div class="plrow"><span>Registration (carte grise)</span><span class="muted">check the paper copy</span></div></div>`;
   }
   function planPanelHTML(f, tr) {
