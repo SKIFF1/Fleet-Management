@@ -126,8 +126,17 @@ function auditCounts(list) { const c = { ok: 0, action: 0, unrecorded: 0, ghost:
 
 /* ---------- navigation ---------- */
 let current = 'register';
+const canEdit = () => ['office', 'admin'].includes(roleOf());
+function applyRole() {
+  const r = roleOf(), b = document.body;
+  b.classList.toggle('r-view', !!auth && r === 'viewer');
+  b.classList.toggle('r-disp', !!auth && r === 'dispatcher');
+  b.classList.toggle('r-none', !!auth && !['admin', 'office', 'dispatcher', 'viewer'].includes(r));
+  const lab = { admin: 'Admin', office: 'Office', dispatcher: 'Dispatcher', viewer: 'Viewer' }[r];
+  const el = $('#siteLine'); if (el && lab && !el.textContent.includes(' · ' + lab)) el.textContent += ' · ' + lab;
+}
 function go(view) {
-  current = view;
+  current = view; applyRole();
   $$('.view').forEach(v => v.hidden = v.id !== 'view-' + view);
   $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.go === view));
   if (view === 'register') renderRegister();
@@ -137,7 +146,7 @@ function go(view) {
   if (window.AR && AR.onView) AR.onView(view);
   window.scrollTo(0, 0);
 }
-$('#addAsset').onclick = () => { draft = null; go('form'); };
+$('#addAsset').onclick = () => { if (!canEdit()) return toast('Your role cannot add assets.'); draft = null; go('form'); };
 $$('.tabs button').forEach(b => b.addEventListener('click', () => {
   if (b.dataset.go === 'form') draft = null;
   go(b.dataset.go);
@@ -1060,7 +1069,8 @@ async function syncNow(manual) {
   if (!navigator.onLine) { if (manual) toast('No connection. It will sync when you are online.'); return; }
   syncing = true; syncMsg = 'Syncing...'; renderSync();
   try {
-    if (S.tomb.length) {
+    const rw = !['dispatcher', 'viewer'].includes(roleOf());
+    if (rw && S.tomb.length) {
       await rest('POST', 'asset_register?on_conflict=owner,id', S.tomb.map(t => ({ owner: auth.uid, id: t.id, data: {}, deleted: true, updated_at: t.t })), UPSERT);
       S.tomb = [];
     }
@@ -1077,12 +1087,13 @@ async function syncNow(manual) {
         S.assets.push(Object.assign({}, r.data, { id: r.id })); pulled++;
       } else if (ts(r.updated_at) > ts(l.updated)) { Object.assign(l, r.data, { id: r.id }); pulled++; }
     }
-    const toPush = S.assets.filter(a => { const r = rmap.get(a.id); return !r || ts(a.updated) > ts(r.updated_at); });
+    if (!rw) { const live = new Set(remote.filter(r => !r.deleted).map(r => r.id)); S.assets = S.assets.filter(a => live.has(a.id)); S.sel = S.sel.filter(x => live.has(x)); S.tomb = []; }
+    const toPush = rw ? S.assets.filter(a => { const r = rmap.get(a.id); return !r || ts(a.updated) > ts(r.updated_at); }) : [];
     for (let i = 0; i < toPush.length; i += 200) {
       await rest('POST', 'asset_register?on_conflict=owner,id', toPush.slice(i, i + 200).map(a => ({ owner: auth.uid, id: a.id, data: a, deleted: false, updated_at: a.updated || new Date(0).toISOString() })), UPSERT);
     }
     // deleted rows hold no data (only an id) and are kept 30 days so other phones can remove their copy, then purged
-    try { await rest('DELETE', 'asset_register?deleted=eq.true&updated_at=lt.' + encodeURIComponent(new Date(Date.now() - 30 * 864e5).toISOString())); } catch (e) { /* retry next sync */ }
+    if (rw) try { await rest('DELETE', 'asset_register?deleted=eq.true&updated_at=lt.' + encodeURIComponent(new Date(Date.now() - 30 * 864e5).toISOString())); } catch (e) { /* retry next sync */ }
     S.lastSync = new Date().toISOString(); save();
     syncMsg = `Synced ${new Date().toLocaleTimeString()}. ${pulled} received, ${toPush.length} sent.`;
     if (manual) toast('Sync complete');
@@ -1212,7 +1223,7 @@ function renderUsers() {
     <div class="ulist">${(usersCache || []).map(u => `<div class="urow"><div><b>${esc(u.username)}</b>${u.self ? ' (you)' : ''}<div class="muted">${esc(u.name || '')} · ${esc(u.role || 'no role')}${u.pin_login ? '' : ' · email login'}</div></div>
       <div class="uact">${u.pin_login ? `<button class="link" data-pin="${esc(u.id)}">Reset PIN</button>` : ''}${u.self ? '' : `<button class="link" data-role="${esc(u.id)}" data-r="${u.role === 'admin' ? 'office' : 'admin'}">Make ${u.role === 'admin' ? 'office' : 'admin'}</button><button class="link" data-del="${esc(u.id)}" data-n="${esc(u.username)}">Delete</button>`}</div></div>`).join('')}</div>
     <h4>Add user</h4><div class="grid"><label>Username<input id="nuUser" autocapitalize="none" autocomplete="off" placeholder="e.g. jean"></label><label>Name<input id="nuName" autocomplete="off"></label>
-    <label>PIN (4 digits)<input id="nuPin" inputmode="numeric" maxlength="4" autocomplete="off"></label><label>Role<select id="nuRole"><option value="office">Office (trips, checks, register)</option><option value="admin">Admin (also manages users)</option></select></label></div>
+    <label>PIN (4 digits)<input id="nuPin" inputmode="numeric" maxlength="4" autocomplete="off"></label><label>Role<select id="nuRole"><option value="viewer">Viewer (read only, reports)</option><option value="dispatcher">Dispatcher (plan trips, checks, start trips)</option><option value="office">Office (everything except users)</option><option value="admin">Admin (also manages users)</option></select></label></div>
     <div class="actions"><button class="btn primary" id="nuAdd">Create user</button></div>`;
   const run = async (fn, ok) => { try { await fn(); toast(ok); await loadUsers(); } catch (e) { toast(e.message); } };
   $('#nuAdd').onclick = () => run(async () => { await adminCall({ action: 'create', username: $('#nuUser').value, name: $('#nuName').value, pin: $('#nuPin').value, role: $('#nuRole').value }); }, 'User created');
@@ -1308,7 +1319,7 @@ $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(
 const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
 window.addEventListener('online', () => { net(); scheduleSync(); }); window.addEventListener('offline', net); net();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
-const APP_VERSION = 'v42';
+const APP_VERSION = 'v43';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   const had = !!navigator.serviceWorker.controller; let shown = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {

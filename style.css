@@ -411,3 +411,24 @@ button, .btn, .chip, [data-go] { cursor: pointer; }
   .atbl td .pill { max-width: 130px; }
   .atbl .c-desc { max-width: 120px; }
 }
+@media (min-width: 720px) {
+  .atbl { table-layout: auto; }
+  .atbl .c-q { white-space: nowrap; }
+}
+@media (min-width: 720px) and (max-width: 1399px) {
+  .atbl th:nth-child(4), .atbl td:nth-child(4), .atbl th:nth-child(5), .atbl td:nth-child(5), .atbl th:nth-child(6), .atbl td:nth-child(6) { display: none; }
+  .atbl td .pill { max-width: 150px; }
+}
+@media (min-width: 1500px) { main { max-width: 1560px; } }
+
+/* ---------- role-based access (the database enforces the same limits) ---------- */
+body.r-view #addAsset, body.r-view .quick, body.r-view .c-q, body.r-view .atbl th:last-child, body.r-view #bulk, body.r-view #ctBtn, body.r-view .filebtn, body.r-view #wipe, body.r-view #delBtn, body.r-view #saveAdd,
+body.r-disp #addAsset, body.r-disp .quick, body.r-disp .c-q, body.r-disp .atbl th:last-child, body.r-disp #bulk, body.r-disp #ctBtn, body.r-disp .filebtn, body.r-disp #wipe, body.r-disp #delBtn, body.r-disp #saveAdd,
+body.r-view #planBtn, body.r-view #startBtn, body.r-view #addNote, body.r-view #editTrip, body.r-view #docStart, body.r-view #sign, body.r-view [data-tick], body.r-view [data-chk], body.r-view [data-dchk],
+body.r-view #addD, body.r-view #addDrv, body.r-view #addTrn, body.r-view #addLine, body.r-view #delTrip, body.r-view #ctSync, body.r-view #impBtn, body.r-view #ddel, body.r-view #mdel, body.r-view #mok, body.r-view #tDel, body.r-view #tSave, body.r-view #tToday, body.r-view #dok, body.r-view [data-dn], body.r-view [data-dedit], body.r-view [data-add], body.r-view [data-del],
+body.r-view #addCash, body.r-view #addExp, body.r-view #declare, body.r-view #reopen, body.r-view #rcRet, body.r-view [data-dc], body.r-view [data-de],
+body.r-disp #addCash, body.r-disp #addExp, body.r-disp #declare, body.r-disp #reopen, body.r-disp #rcRet, body.r-disp [data-dc], body.r-disp [data-de], body.r-disp [data-dn], body.r-disp #delTrip, body.r-disp #ctSync, body.r-disp #impBtn,
+body.r-disp #addDrv, body.r-disp #addTrn, body.r-disp #ddel, body.r-disp #mdel, body.r-disp #mok, body.r-disp #tDel, body.r-disp #tSave, body.r-disp #tToday, body.r-disp #dok, body.r-disp [data-dedit], body.r-disp [data-add], body.r-disp [data-del] { display: none !important; }
+body.r-view #view-form input, body.r-view #view-form select, body.r-view #view-form textarea, body.r-disp #view-form input, body.r-disp #view-form select, body.r-disp #view-form textarea { pointer-events: none; opacity: .75; }
+body.r-none main > section.view { display: none !important; }
+body.r-none main::before { content: 'This account has no access yet. Ask an administrator to give it a role.'; display: block; padding: 30px 12px; color: var(--bad); font-weight: 700; }
