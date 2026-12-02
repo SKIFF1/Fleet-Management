@@ -28,5 +28,13 @@
       "purpose": "maskable"
     }
   ],
-  "id": "./"
+  "id": "./",
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "categories": [
+    "business",
+    "productivity"
+  ]
 }

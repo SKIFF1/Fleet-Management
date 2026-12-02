@@ -159,10 +159,10 @@
       ${dashHTML(wk)}
       <div class="row"><button class="btn primary" id="planBtn">Plan trip</button><button class="btn" id="refBtn">${loading ? 'Loading...' : 'Refresh'}</button><button class="btn" id="impBtn">Add vehicles from register</button><button class="btn" id="vDocsB">Vehicle documents</button></div>
       ${noFleet ? '<div class="fc"><b>No vehicles in the fleet yet.</b><p class="muted">Use "Add vehicles from register" to bring your trucks and trailers across, then plan a trip.</p></div>' : ''}
-      ${DAYN.map((n, i) => {
+      <div class="days">${DAYN.map((n, i) => {
         const day = addDays(week, i), list = wk.filter(d => d.date === day);
         return `<div class="day ${day === todayISO() ? 'today' : ''}"><div class="day-h"><b>${n}</b> <span class="muted">${fmtDate(day)}${list.length ? '' : ' · no dispatches'}</span></div>${list.map(tripCard).join('')}</div>`;
-      }).join('')}`;
+      }).join('')}</div>`;
     $('#wPrev').onclick = () => { week = addDays(week, -7); renderTrips(); AR.refreshReport(); };
     $('#wNext').onclick = () => { week = addDays(week, 7); renderTrips(); AR.refreshReport(); };
     if ($('#wNow')) $('#wNow').onclick = () => { week = mondayOf(todayISO()); renderTrips(); AR.refreshReport(); };
@@ -466,9 +466,9 @@
       <input id="tq" type="search" placeholder="Search reg number or name" value="${esc(tQuery || '')}" autocomplete="off">
       <div class="chips">${['All', 'Due', 'Truck', 'Light vehicle', 'Trailer', 'Driver', 'Not set'].map(c => `<button class="chip ${f === c ? 'on' : ''}" data-f="${c}">${c === 'Due' ? 'Due or expired' : c}</button>`).join('')}</div>
       <div class="row"><button class="btn" id="addTrn">Add training</button><button class="btn" id="addD">Add driver</button><button class="btn" id="vDocsT">Documents</button></div>
-      ${shown.map(g => { const open = tOpen.has(g.key), pct = g.dated ? Math.round(g.n.ok / g.dated * 100) : 0; return `<div class="agrp ${gcls(g.worst)}"><button class="ahead" data-g="${g.key}"><div class="at"><b>${esc(g.who)}</b><span class="muted">${esc(g.g)}${g.sub && g.sub !== g.g ? ' · ' + esc(g.sub) : ''}</span></div><div class="as"><span class="muted">${esc(gsum(g)) || 'no dates'}</span><div class="bar ${gcls(g.worst)}"><i style="width:${pct}%"></i></div></div><span class="chev">${open ? '▾' : '▸'}</span></button>
+      <div class="agrp-wrap">${shown.map(g => { const open = tOpen.has(g.key), pct = g.dated ? Math.round(g.n.ok / g.dated * 100) : 0; return `<div class="agrp ${gcls(g.worst)}"><button class="ahead" data-g="${g.key}"><div class="at"><b>${esc(g.who)}</b><span class="muted">${esc(g.g)}${g.sub && g.sub !== g.g ? ' · ' + esc(g.sub) : ''}</span></div><div class="as"><span class="muted">${esc(gsum(g)) || 'no dates'}</span><div class="bar ${gcls(g.worst)}"><i style="width:${pct}%"></i></div></div><span class="chev">${open ? '▾' : '▸'}</span></button>
         ${open ? `<div class="abody">${g.items.map(t => { const idx = all.indexOf(t); return `<div class="trow"><div class="tl"><span>${esc(t.what)}</span><span class="tdt ${t.nodate ? '' : 't-' + t.cls}">${t.date ? esc(fmtDate(t.date)) + ' · ' : ''}${esc(t.txt)}${t.fromReg ? ' · from register' : ''}</span></div>${t.nodate ? '' : `<div class="bar ${t.cls}"><i style="width:${barPct(t)}%"></i></div>`}<button class="link" data-e="${idx}">${t.kind === 'trn' ? 'Update' : t.nodate ? (t.have ? 'Replace' : 'Upload') : 'Set date'}</button></div>`; }).join('')}
-          <div class="row">${g.vid ? `<button class="btn" data-vdoc="${g.vid}">Files</button>` : ''}${g.did ? `<button class="btn" data-dedit="${g.did}">Edit driver</button>` : ''}</div></div>` : ''}</div>`; }).join('') || '<div class="muted">Nothing matches. Add vehicles from the register in Trips, or clear the filter.</div>'}`;
+          <div class="row">${g.vid ? `<button class="btn" data-vdoc="${g.vid}">Files</button>` : ''}${g.did ? `<button class="btn" data-dedit="${g.did}">Edit driver</button>` : ''}</div></div>` : ''}</div>`; }).join('') || '<div class="muted">Nothing matches. Add vehicles from the register in Trips, or clear the filter.</div>'}</div>`;
     $('#tRef').onclick = () => loadAll(false);
     if ($('#retry')) $('#retry').onclick = () => loadAll(false);
     const qi = $('#tq'); qi.oninput = () => { tQuery = qi.value; const pos = qi.selectionStart; renderTimers(); const n = $('#tq'); n.focus(); n.setSelectionRange(pos, pos); };
