@@ -557,53 +557,58 @@
       <table><thead><tr><th>Trip</th><th>Date</th><th>Category</th><th>Description</th><th>Amount</th><th>POP</th></tr></thead><tbody>${exps.map(({ ref, e }) => `<tr><td>${esc(ref)}</td><td>${esc(fmtDate(e.exp_date))}</td><td>${esc(e.category)}</td><td>${esc(e.description || '')}</td><td>${money(e.amount)}</td><td>${e.has_pop ? 'Yes' + (e.pop_ref ? ' ' + esc(e.pop_ref) : '') : '<span class="t-bad">NO POP</span>'}</td></tr>`).join('')}</tbody></table>
       ${notes.length ? `<h4>Trip notes</h4><table><thead><tr><th>Trip</th><th>When</th><th>Note</th></tr></thead><tbody>${notes.map(({ ref, n }) => `<tr><td>${esc(ref)}</td><td>${esc((n.created_at || '').slice(0, 16))}</td><td>${esc(n.note)}</td></tr>`).join('')}</tbody></table>` : ''}`;
   }
-  function extraHTML() {
+  function extraHTML(sc) {
     if (!hasData()) return '';
+    sc = sc || new Set(['dispatch', 'recon', 'timers']);
     const end = addDays(week, 6), rows = weekTrips().map(tripRow), T = timerItems(), due = T.filter(t => ['expired', 'soon'].includes(t.k));
     const fails = [];
     D.checks.filter(c => c.status === 'Fail').forEach(c => { const d = D.dispatches.find(x => x.id === c.dispatch_id); if (d) fails.push([d.ref, 'Vehicle', c.item, c.notes]); });
     D.dchecks.filter(c => c.status === 'Fail').forEach(c => { const d = D.dispatches.find(x => x.id === c.dispatch_id); if (d) fails.push([d.ref, c.subject_type + ' ' + c.subject_label, c.item, c.notes]); });
     const cls = t => t === 'expired' ? 'bad' : t === 'soon' ? 'warn' : t === 'ok' ? 'ok' : 'mute';
-    return `
+    const P_DISPATCH = `
       <h4>Weekly dispatch schedule: ${esc(fmtDate(week))} to ${esc(fmtDate(end))}</h4>
       ${rows.length ? `<table><thead><tr><th>Day</th><th>Ref</th><th>Horse + trailers</th><th>Driver</th><th>Route</th><th>Load</th><th>Status</th></tr></thead><tbody>${rows.map(x => `<tr><td>${DAYN[(new Date(x.d.date + 'T00:00:00').getDay() + 6) % 7].slice(0, 3)} ${esc(fmtDate(x.d.date))}</td><td>${esc(x.d.ref)}</td><td>${esc(x.v ? x.v.reg : '?')}${x.tr.length ? ' + ' + esc(x.tr.map(t => t.reg).join(' + ')) : ''}</td><td>${esc(x.dr ? x.dr.name : '')}</td><td>${esc(x.d.origin)} &rarr; ${esc(x.d.destination)}</td><td>${esc(x.load)}</td><td>${esc(x.d.status === 'Planned' ? ready(x) : x.d.status + (x.d.started_at ? ' ' + x.d.started_at.slice(11, 16) : ''))}${rcFlag(x.d)}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">No dispatches planned this week.</p>'}
-      ${reconReportHTML(rows)}
-      <h4>Pre-dispatch checks (vehicle and documents)</h4>
+            <h4>Pre-dispatch checks (vehicle and documents)</h4>
       ${rows.filter(x => x.d.status !== 'Completed').length ? `<table><thead><tr><th>Ref</th><th>Vehicle checks</th><th>Document checks</th><th>Driver countersign</th><th>Result</th><th>Still needed</th></tr></thead><tbody>${rows.filter(x => x.d.status !== 'Completed').map(x => `<tr><td>${esc(x.d.ref)}</td><td>${x.r.vOk}/21${x.r.vFail ? ' (' + x.r.vFail + ' fail)' : ''}</td><td>${x.r.dTot ? x.r.dOk + '/' + x.r.dTot : 'Not started'}</td><td>${x.r.signed ? 'Yes' : 'No'}</td><td><span class="t-${x.d.status === 'In transit' || x.r.ready ? 'ok' : 'bad'}">${esc(ready(x))}</span></td><td>${esc(x.d.status === 'In transit' ? '' : x.r.missing.join(', '))}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">No open dispatches this week.</p>'}
       ${fails.length ? `<h4>Failed checks</h4><table><thead><tr><th>Trip</th><th>Subject</th><th>Item</th><th>Note</th></tr></thead><tbody>${fails.map(f => `<tr>${f.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>` : ''}
+      `;
+    const P_TIMERS = `
       <h4>Timers: expired and due within 30 days</h4>
       ${due.length ? `<table><thead><tr><th>Type</th><th>Subject</th><th>Item</th><th>Expiry</th><th>Status</th></tr></thead><tbody>${due.map(t => `<tr><td>${esc(t.g)}</td><td>${esc(t.who)}</td><td>${esc(t.what)}</td><td>${esc(fmtDate(t.date))}</td><td><span class="t-${cls(t.k)}">${esc(t.txt)}</span></td></tr>`).join('')}</tbody></table>` : '<p class="muted">Nothing expired or due within 30 days.</p>'}
-      <div class="foot">Fleet data as at ${esc(new Date(D.at).toLocaleString())}.</div>`;
+      `;
+    return (sc.has('dispatch') ? P_DISPATCH : '') + (sc.has('recon') ? reconReportHTML(rows) : '') + (sc.has('timers') ? P_TIMERS : '') + `<div class="foot">Fleet data as at ${esc(new Date(D.at).toLocaleString())}.</div>`;
   }
-  function extraText() {
+  function extraText(sc) {
     if (!hasData()) return '';
-    const L = ['', `*Weekly dispatch schedule ${fmtDate(week)} to ${fmtDate(addDays(week, 6))}*`];
-    const rows = weekTrips().map(tripRow);
+    sc = sc || new Set(['dispatch', 'recon', 'timers']);
+    const L = [''], rows = weekTrips().map(tripRow);
+    if (sc.has('dispatch')) { L.push(`*Weekly dispatch schedule ${fmtDate(week)} to ${fmtDate(addDays(week, 6))}*`);
     if (!rows.length) L.push('No dispatches planned.');
-    rows.forEach(x => L.push(`${fmtDate(x.d.date)} ${x.d.ref}: ${x.v ? x.v.reg : '?'}${x.tr.length ? '+' + x.tr.map(t => t.reg).join('+') : ''}, ${x.dr ? x.dr.name : '?'}, ${x.d.origin} to ${x.d.destination}, ${x.load}. ${x.d.status === 'Planned' ? ready(x) + (x.r.ready ? '' : ' (' + x.r.missing.join(', ') + ')') : x.d.status}`));
+    rows.forEach(x => L.push(`${fmtDate(x.d.date)} ${x.d.ref}: ${x.v ? x.v.reg : '?'}${x.tr.length ? '+' + x.tr.map(t => t.reg).join('+') : ''}, ${x.dr ? x.dr.name : '?'}, ${x.d.origin} to ${x.d.destination}, ${x.load}. ${x.d.status === 'Planned' ? ready(x) + (x.r.ready ? '' : ' (' + x.r.missing.join(', ') + ')') : x.d.status}`)); }
     const rcs = rows.map(x => ({ x, r: reconOf(x.d) })).filter(y => y.r.any);
-    if (rcs.length) { L.push('', '*Trip recon*'); rcs.forEach(({ x, r }) => L.push(`${x.d.ref}: cash ${money(r.given)}, expenses ${money(r.spent)} (no POP ${money(r.noPop)}), returned ${money(r.returned)}, variance ${money(r.variance)}. ${r.txt}`)); }
+    if (sc.has('recon') && rcs.length) { L.push('', '*Trip recon*'); rcs.forEach(({ x, r }) => L.push(`${x.d.ref}: cash ${money(r.given)}, expenses ${money(r.spent)} (no POP ${money(r.noPop)}), returned ${money(r.returned)}, variance ${money(r.variance)}. ${r.txt}`)); }
     const due = timerItems().filter(t => ['expired', 'soon'].includes(t.k));
-    L.push('', '*Timers due*'); if (!due.length) L.push('None within 30 days.');
-    due.forEach(t => L.push(`- ${t.g} ${t.who}: ${t.what}, ${fmtDate(t.date)} (${t.txt})`));
+    if (sc.has('timers')) { L.push('', '*Timers due*'); if (!due.length) L.push('None within 30 days.');
+    due.forEach(t => L.push(`- ${t.g} ${t.who}: ${t.what}, ${fmtDate(t.date)} (${t.txt})`)); }
     return L.join('\n');
   }
-  function extraSheets(wb) {
+  function extraSheets(wb, sc) {
     if (!hasData() || !window.XLSX) return;
+    sc = sc || new Set(['dispatch', 'recon', 'timers']);
     const add = (name, rows, widths) => { const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{ Note: 'Nothing recorded' }]); ws['!cols'] = (widths || Object.keys(rows[0] || { a: 1 }).map(() => 18)).map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, ws, name); };
     const rows = weekTrips().map(tripRow);
-    add('Weekly schedule', rows.map(x => ({ 'Week': fmtDate(week) + ' to ' + fmtDate(addDays(week, 6)), 'Day': DAYN[(new Date(x.d.date + 'T00:00:00').getDay() + 6) % 7], 'Date': fmtDate(x.d.date), 'Trip ref': x.d.ref, 'Status': x.d.status, 'Dispatch time': x.d.started_at || '', 'Horse': x.v ? x.v.reg : '', 'Trailers': x.tr.map(t => t.reg).join(' + '), 'Driver': x.dr ? x.dr.name : '', 'From': x.d.origin, 'To': x.d.destination, 'Customer': x.d.customer, 'Load': x.load, 'Tonnes': x.d.tonnage, 'Distance km': x.d.distance_km, 'Cash given': reconOf(x.d).given || '', 'Expenses': reconOf(x.d).spent || '', 'Variance': reconOf(x.d).any ? reconOf(x.d).variance : '', 'Recon flag': reconOf(x.d).any ? reconOf(x.d).txt + (reconOf(x.d).noPopN ? ', ' + reconOf(x.d).noPopN + ' without POP' : '') : '' })), [24, 12, 13, 16, 12, 18, 14, 22, 20, 16, 18, 18, 36, 9, 11, 12, 12, 12, 40]);
-    add('Pre-dispatch checks', rows.map(x => ({ 'Trip ref': x.d.ref, 'Date': fmtDate(x.d.date), 'Horse': x.v ? x.v.reg : '', 'Trailers': x.tr.map(t => t.reg).join(' + '), 'Driver': x.dr ? x.dr.name : '', 'Vehicle checks passed': x.d.status === 'Completed' ? '' : x.r.vOk + '/21', 'Vehicle fails': x.r.vFail, 'Document checks passed': x.r.dTot ? x.r.dOk + '/' + x.r.dTot : (x.d.status === 'Completed' ? '' : 'Not started'), 'Driver countersigned': x.d.status === 'Completed' ? '' : x.r.signed ? 'Yes' : 'No', 'Result': ready(x), 'Still needed': x.d.status === 'Planned' ? x.r.missing.join(', ') : '' })), [16, 13, 14, 22, 20, 14, 10, 14, 12, 12, 44]);
+    if (sc.has('dispatch')) add('Weekly schedule', rows.map(x => ({ 'Week': fmtDate(week) + ' to ' + fmtDate(addDays(week, 6)), 'Day': DAYN[(new Date(x.d.date + 'T00:00:00').getDay() + 6) % 7], 'Date': fmtDate(x.d.date), 'Trip ref': x.d.ref, 'Status': x.d.status, 'Dispatch time': x.d.started_at || '', 'Horse': x.v ? x.v.reg : '', 'Trailers': x.tr.map(t => t.reg).join(' + '), 'Driver': x.dr ? x.dr.name : '', 'From': x.d.origin, 'To': x.d.destination, 'Customer': x.d.customer, 'Load': x.load, 'Tonnes': x.d.tonnage, 'Distance km': x.d.distance_km, 'Cash given': reconOf(x.d).given || '', 'Expenses': reconOf(x.d).spent || '', 'Variance': reconOf(x.d).any ? reconOf(x.d).variance : '', 'Recon flag': reconOf(x.d).any ? reconOf(x.d).txt + (reconOf(x.d).noPopN ? ', ' + reconOf(x.d).noPopN + ' without POP' : '') : '' })), [24, 12, 13, 16, 12, 18, 14, 22, 20, 16, 18, 18, 36, 9, 11, 12, 12, 12, 40]);
+    if (sc.has('dispatch')) add('Pre-dispatch checks', rows.map(x => ({ 'Trip ref': x.d.ref, 'Date': fmtDate(x.d.date), 'Horse': x.v ? x.v.reg : '', 'Trailers': x.tr.map(t => t.reg).join(' + '), 'Driver': x.dr ? x.dr.name : '', 'Vehicle checks passed': x.d.status === 'Completed' ? '' : x.r.vOk + '/21', 'Vehicle fails': x.r.vFail, 'Document checks passed': x.r.dTot ? x.r.dOk + '/' + x.r.dTot : (x.d.status === 'Completed' ? '' : 'Not started'), 'Driver countersigned': x.d.status === 'Completed' ? '' : x.r.signed ? 'Yes' : 'No', 'Result': ready(x), 'Still needed': x.d.status === 'Planned' ? x.r.missing.join(', ') : '' })), [16, 13, 14, 22, 20, 14, 10, 14, 12, 12, 44]);
     const items = [];
     const inWeek = new Set(weekTrips().map(d => d.id));
     D.checks.filter(c => inWeek.has(c.dispatch_id)).forEach(c => items.push({ 'Trip ref': (D.dispatches.find(d => d.id === c.dispatch_id) || {}).ref, 'Check type': 'Vehicle: ' + c.category, 'Subject': '', 'Item': c.item, 'Result': c.status, 'Expiry': '', 'Note': c.notes, 'Checked by': c.checked_by, 'Checked at': c.checked_at }));
     D.dchecks.filter(c => inWeek.has(c.dispatch_id)).forEach(c => items.push({ 'Trip ref': (D.dispatches.find(d => d.id === c.dispatch_id) || {}).ref, 'Check type': 'Document', 'Subject': c.subject_type + ' ' + c.subject_label, 'Item': c.item, 'Result': c.status, 'Expiry': c.expiry_date ? fmtDate(c.expiry_date) : '', 'Note': c.notes, 'Checked by': c.checked_by, 'Checked at': c.checked_at }));
-    add('Check results', items, [16, 26, 28, 40, 12, 13, 30, 18, 18]);
+    if (sc.has('dispatch')) add('Check results', items, [16, 26, 28, 40, 12, 13, 30, 18, 18]);
     const rr = rows.map(x => ({ x, r: reconOf(x.d) })).filter(y => y.r.any);
-    add('Trip recon', rr.map(({ x, r }) => ({ 'Trip ref': x.d.ref, 'Date': fmtDate(x.d.date), 'Driver': x.dr ? x.dr.name : '', 'Horse': x.v ? x.v.reg : '', 'From': x.d.origin, 'To': x.d.destination, 'Cash given': r.given, 'Expenses with POP': r.withPop, 'Expenses without POP': r.noPop, 'Total expenses': r.spent, 'Cash returned': r.returned, 'Variance': r.variance, 'Status': r.txt, 'Declared by': r.rc ? r.rc.declared_by || '' : '', 'Declared at': r.rc ? r.rc.declared_at || '' : '', 'Declaration note': r.rc ? r.rc.declared_note || '' : '' })), [16, 13, 20, 14, 16, 16, 12, 14, 14, 13, 12, 11, 34, 14, 18, 40]);
-    add('Trip expenses', rr.flatMap(({ x, r }) => r.exps.map(e => ({ 'Trip ref': x.d.ref, 'Driver': x.dr ? x.dr.name : '', 'Date': fmtDate(e.exp_date), 'Category': e.category, 'Description': e.description, 'Amount': e.amount, 'POP': e.has_pop ? 'With POP' : 'NO POP', 'POP number': e.pop_ref, 'Note': e.note, 'Captured by': e.created_by }))), [16, 20, 13, 24, 36, 12, 10, 16, 30, 16]);
-    add('Trip notes', rows.flatMap(x => (D.tnotes || []).filter(n => n.dispatch_id === x.d.id).map(n => ({ 'Trip ref': x.d.ref, 'When': n.created_at, 'By': n.created_by, 'Note': n.note }))), [16, 20, 16, 70]);
-    add('Timers', timerItems().map(t => ({ 'Type': t.g, 'Subject': t.who, 'Item': t.what, 'Expiry date': t.date ? fmtDate(t.date) : '', 'Days left': t.d === null ? '' : t.d, 'Status': t.k === 'expired' ? 'EXPIRED' : t.k === 'soon' ? 'Due within 30 days' : t.k === 'ok' ? 'Valid' : 'No date set' })), [12, 30, 36, 14, 10, 20]);
+    if (sc.has('recon')) add('Trip recon', rr.map(({ x, r }) => ({ 'Trip ref': x.d.ref, 'Date': fmtDate(x.d.date), 'Driver': x.dr ? x.dr.name : '', 'Horse': x.v ? x.v.reg : '', 'From': x.d.origin, 'To': x.d.destination, 'Cash given': r.given, 'Expenses with POP': r.withPop, 'Expenses without POP': r.noPop, 'Total expenses': r.spent, 'Cash returned': r.returned, 'Variance': r.variance, 'Status': r.txt, 'Declared by': r.rc ? r.rc.declared_by || '' : '', 'Declared at': r.rc ? r.rc.declared_at || '' : '', 'Declaration note': r.rc ? r.rc.declared_note || '' : '' })), [16, 13, 20, 14, 16, 16, 12, 14, 14, 13, 12, 11, 34, 14, 18, 40]);
+    if (sc.has('recon')) add('Trip expenses', rr.flatMap(({ x, r }) => r.exps.map(e => ({ 'Trip ref': x.d.ref, 'Driver': x.dr ? x.dr.name : '', 'Date': fmtDate(e.exp_date), 'Category': e.category, 'Description': e.description, 'Amount': e.amount, 'POP': e.has_pop ? 'With POP' : 'NO POP', 'POP number': e.pop_ref, 'Note': e.note, 'Captured by': e.created_by }))), [16, 20, 13, 24, 36, 12, 10, 16, 30, 16]);
+    if (sc.has('recon')) add('Trip notes', rows.flatMap(x => (D.tnotes || []).filter(n => n.dispatch_id === x.d.id).map(n => ({ 'Trip ref': x.d.ref, 'When': n.created_at, 'By': n.created_by, 'Note': n.note }))), [16, 20, 16, 70]);
+    if (sc.has('timers')) add('Timers', timerItems().map(t => ({ 'Type': t.g, 'Subject': t.who, 'Item': t.what, 'Expiry date': t.date ? fmtDate(t.date) : '', 'Days left': t.d === null ? '' : t.d, 'Status': t.k === 'expired' ? 'EXPIRED' : t.k === 'soon' ? 'Due within 30 days' : t.k === 'ok' ? 'Valid' : 'No date set' })), [12, 30, 36, 14, 10, 20]);
   }
   AR.extra = { html: extraHTML, text: extraText, sheets: extraSheets };
 

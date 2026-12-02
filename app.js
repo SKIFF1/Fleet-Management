@@ -523,12 +523,32 @@ function repMeta() {
   const s = S.settings;
   return { title: s.title || 'Fleet Asset Register Report', company: s.company, site: s.site, date: s.date || todayISO(), prepared: s.prepared, remarks: s.remarks, all: !!s.all };
 }
+
+/* ---------- report types ---------- */
+const RTYPES = {
+  full: { label: 'Full report', title: 'Fleet Asset Register Report', sec: ['summary', 'verify', 'register', 'ct', 'faults', 'dispatch', 'recon', 'timers'] },
+  status: { label: 'Asset status report', title: 'Asset Status Report', sec: ['summary', 'register', 'faults'] },
+  compliance: { label: 'Compliance report', title: 'Fleet Compliance Report', sec: ['verify', 'ct', 'timers'] },
+  expiries: { label: 'CT and expiries report', title: 'CT and Document Expiry Report', sec: ['ct', 'timers'] },
+  dispatch: { label: 'Dispatch report', title: 'Dispatch Report', sec: ['dispatch'] },
+  recon: { label: 'Trip expenses and recon report', title: 'Trip Expenses and Reconciliation Report', sec: ['recon'] }
+};
+const rtype = () => RTYPES[S.settings.rtype] ? S.settings.rtype : 'full';
+const secs = () => new Set(RTYPES[rtype()].sec);
+
 function renderReport() {
   const m = repMeta();
   $$('[data-r]').forEach(el => { const k = el.dataset.r; if (el.type === 'checkbox') el.checked = !!S.settings[k]; else if (document.activeElement !== el) el.value = k === 'date' ? m.date : (S.settings[k] || ''); });
+  if ($('#r-type')) { if (!$('#r-type').options.length) $('#r-type').innerHTML = Object.entries(RTYPES).map(([k, t]) => `<option value="${k}">${t.label}</option>`).join(''); $('#r-type').value = rtype(); }
   $('#repScope').textContent = S.sel.length ? `${S.sel.length} selected assets` : `All ${S.assets.length} assets`;
   $('#reportDoc').innerHTML = reportHTML();
 }
+if ($('#r-type')) $('#r-type').addEventListener('change', e => {
+  const old = S.settings.title, defs = Object.values(RTYPES).map(t => t.title);
+  S.settings.rtype = e.target.value;
+  if (!old || defs.includes(old)) S.settings.title = RTYPES[e.target.value].title;
+  save(); renderReport();
+});
 $$('[data-r]').forEach(el => el.addEventListener('input', () => {
   S.settings[el.dataset.r] = el.type === 'checkbox' ? el.checked : el.value; save();
   $('#reportDoc').innerHTML = reportHTML();
@@ -567,7 +587,7 @@ function ctRegisterHTML(list) {
 
 function reportHTML() {
   computeDups();
-  const m = repMeta(), list = reportAssets(), sm = summary(list), vc = auditCounts(list);
+  const sc = secs(), m = repMeta(), list = reportAssets(), sm = summary(list), vc = auditCounts(list);
   const notInsp = list.filter(a => a.status === 'Not inspected').length;
   const byCat = CATS.map(cat => { const l = list.filter(a => a.cat === cat); return l.length ? { cat, n: l.length, s: summary(l), ni: l.filter(a => a.status === 'Not inspected').length } : null; }).filter(Boolean);
   const detail = list.filter(a => m.all || faultsOf(a).length || (a.notes || '').trim());
@@ -579,7 +599,7 @@ function reportHTML() {
     <h1>${esc(m.title)}</h1>
     <div class="rep-meta">${m.site ? `<span>Site: ${esc(m.site)}</span>` : ''}<span>Date: ${esc(fmtDate(m.date))}</span>${m.prepared ? `<span>Prepared by: ${esc(m.prepared)}</span>` : ''}</div>
   </div>
-  <h4>Summary</h4>
+  ${sc.has('summary') ? `<h4>Summary</h4>
   <div class="sumgrid">
     <div><b>${sm.total}</b><span>Assets in report</span></div>
     <div><b>${sm.ok}</b><span>Operational</span></div>
@@ -590,15 +610,18 @@ function reportHTML() {
   ${byCat.length ? `<table style="margin-top:10px"><thead><tr><th>Category</th><th>Total</th><th>Operational</th><th>Running with defects</th><th>Down</th><th>Not inspected</th><th>Open faults</th></tr></thead><tbody>
     ${byCat.map(r => `<tr><td>${esc(r.cat)}</td><td>${r.n}</td><td>${r.s.ok}</td><td>${r.s.def}</td><td>${r.s.down}</td><td>${r.ni}</td><td>${r.s.faults}</td></tr>`).join('')}
   </tbody></table>` : ''}
-  <h4>Site verification</h4>
+  ` : ''}
+  ${sc.has('verify') ? `<h4>Site verification</h4>
   <div class="sumgrid">${['ok', 'action', 'unrecorded', 'ghost'].map(k => `<div><b>${vc[k]}</b><span>${AUDIT[k].label}</span></div>`).join('')}</div>
   ${['action', 'unrecorded', 'ghost'].map(k => { const l = list.filter(a => auditOf(a).k === k); return l.length ? `<h5>${AUDIT[k].label} (${l.length})</h5><table><thead><tr><th>Asset</th><th>Plate</th><th>Description</th><th>${k === 'ghost' ? 'Reason not sighted' : 'Needs'}</th></tr></thead><tbody>${l.map(a => `<tr><td>${esc(idLabel(a))}</td><td>${esc(a.plate)}</td><td>${esc(a.description)}</td><td>${esc(k === 'ghost' ? (a.unaccReason || 'Not recorded') : auditOf(a).issues.join(', ') || (k === 'unrecorded' ? 'Add to the Excel register' : ''))}</td></tr>`).join('')}</tbody></table>` : ''; }).join('')}
-  <h4>Asset register</h4>
+  ` : ''}
+  ${sc.has('register') ? `<h4>Asset register</h4>
   ${list.length ? `<table><thead><tr><th>GCF no</th><th>Internal</th><th>Plate</th><th>Description</th><th>Category</th><th>Status</th><th>CT expiry</th><th>Faults</th></tr></thead><tbody>
     ${list.map(a => { const f = faultsOf(a).length; return `<tr><td>${esc(a.gcfNo)}</td><td>${esc(a.internalNo)}</td><td>${esc(a.plate)}${dupIds.has(a.id) ? ' <span class="t-bad">DUPLICATE</span>' : ''}</td><td>${esc(a.description)}</td><td>${esc(a.cat)}</td><td>${esc(a.status)}</td><td>${ctCell(a)}</td><td>${f ? `<span class="t-bad">${f}</span>` : '0'}</td></tr>`; }).join('')}
   </tbody></table>` : '<p class="muted">No assets in the register yet.</p>'}
-  ${ctRegisterHTML(list)}
-  ${detail.length ? `<h4>Faults and notes</h4>` + detail.map(a => {
+  ` : ''}
+  ${sc.has('ct') ? ctRegisterHTML(list) : ''}
+  ${sc.has('faults') && detail.length ? `<h4>Faults and notes</h4>` + detail.map(a => {
     const fs = faultsOf(a), cls = STATUS_CLASS[a.status] || 'mute';
     return `<div class="blk">
       <div class="blk-h"><b>${esc(idLabel(a))}</b>${a.plate ? `<span>${esc(a.plate)}</span>` : ''}<span>${esc(a.description)}</span><span class="pill ${cls}">${esc(a.status)}</span></div>
@@ -607,30 +630,30 @@ function reportHTML() {
       ${!fs.length && !(a.notes || '').trim() ? '<div class="muted">No faults or notes recorded.</div>' : ''}
     </div>`;
   }).join('') : ''}
-  ${window.AR && AR.extra ? AR.extra.html() : ''}
+  ${window.AR && AR.extra ? AR.extra.html(sc) : ''}
   ${(m.remarks || '').trim() ? `<h4>Remarks</h4><p>${esc(m.remarks).replace(/\n/g, '<br>')}</p>` : ''}
   <div class="sign"><div>Prepared by (name and signature)</div><div>Received by (name and signature)</div></div>
   <div class="foot">${notInsp ? `${notInsp} asset${notInsp > 1 ? 's have' : ' has'} not been inspected yet. ` : ''}Generated ${esc(fmtDate(todayISO()))}.</div>`;
 }
 
 function reportText() {
-  const m = repMeta(), list = reportAssets(), sm = summary(list);
+  const sc = secs(), m = repMeta(), list = reportAssets(), sm = summary(list);
   const L = [];
   L.push(`*${m.title}*`);
   L.push([m.company, m.site, fmtDate(m.date)].filter(Boolean).join(' | '));
   if (m.prepared) L.push('Prepared by: ' + m.prepared);
   L.push('');
-  L.push(`Assets: ${sm.total} | Operational: ${sm.ok} | Defects/down: ${sm.def + sm.down} | Open faults: ${sm.faults} | CT missing/expired: ${sm.ctBad}`);
-  { const cr = ctRows(list).filter(r => r.cls !== 'ok'); if (cr.length) { L.push(`*CT register: attention (${cr.length})*`); cr.forEach(r => L.push(`- ${idLabel(r.a)}${r.a.plate ? ' ' + r.a.plate : ''}: ${r.status}${r.a.ctExpiry ? ' ' + fmtDate(r.a.ctExpiry) : ''}`)); L.push(''); } }
-  { const ac = auditCounts(list); L.push(`*Site verification:* Compliant ${ac.ok} | Action needed ${ac.action} | Unrecorded ${ac.unrecorded} | Ghost ${ac.ghost}`); L.push(''); }
-  CATS.forEach(cat => {
+  if (sc.has('summary')) L.push(`Assets: ${sm.total} | Operational: ${sm.ok} | Defects/down: ${sm.def + sm.down} | Open faults: ${sm.faults} | CT missing/expired: ${sm.ctBad}`);
+  if (sc.has('ct')) { const cr = ctRows(list).filter(r => r.cls !== 'ok'); if (cr.length) { L.push(`*CT register: attention (${cr.length})*`); cr.forEach(r => L.push(`- ${idLabel(r.a)}${r.a.plate ? ' ' + r.a.plate : ''}: ${r.status}${r.a.ctExpiry ? ' ' + fmtDate(r.a.ctExpiry) : ''}`)); L.push(''); } }
+  if (sc.has('verify')) { const ac = auditCounts(list); L.push(`*Site verification:* Compliant ${ac.ok} | Action needed ${ac.action} | Unrecorded ${ac.unrecorded} | Ghost ${ac.ghost}`); L.push(''); }
+  if (sc.has('register')) CATS.forEach(cat => {
     const l = list.filter(a => a.cat === cat); if (!l.length) return;
     L.push(`*${cat} (${l.length})*`);
     l.forEach(a => { const f = faultsOf(a); L.push(`- ${idLabel(a)}${a.plate ? ' ' + a.plate : ''}${a.description ? ' ' + a.description : ''}: ${a.status}${f.length ? ', ' + f.length + ' fault(s)' : ''}${a.ctExpiry ? ', CT ' + fmtDate(a.ctExpiry) : ', no CT'}`); });
     L.push('');
   });
   const withF = list.filter(a => faultsOf(a).length || (a.notes || '').trim());
-  if (withF.length) {
+  if (sc.has('faults') && withF.length) {
     L.push('*Faults and notes*');
     withF.forEach(a => {
       L.push(idLabel(a) + (a.plate ? ' ' + a.plate : ''));
@@ -639,7 +662,7 @@ function reportText() {
     });
     L.push('');
   }
-  if (window.AR && AR.extra) { const x = AR.extra.text(); if (x) L.push(x); }
+  if (window.AR && AR.extra) { const x = AR.extra.text(sc); if (x) L.push(x); }
   if ((m.remarks || '').trim()) { L.push('*Remarks*'); L.push(m.remarks.trim()); }
   return L.join('\n');
 }
@@ -651,8 +674,9 @@ $('#rWhats').onclick = async () => {
 };
 $('#rEmail').onclick = () => { location.href = 'mailto:?subject=' + encodeURIComponent(repMeta().title) + '&body=' + encodeURIComponent(reportText().replace(/\*/g, '')); };
 $('#rCopy').onclick = async () => { try { await navigator.clipboard.writeText(reportText()); toast('Report text copied'); } catch (e) { toast('Copy failed. Select the report and copy manually.'); } };
-$('#rXlsx').onclick = () => exportXlsx(reportAssets(), 'Asset-Report');
-$('#rCsv').onclick = () => exportCsv(reportAssets(), 'Asset-Report');
+const rfile = () => RTYPES[rtype()].label.replace(/[^A-Za-z0-9]+/g, '-').replace(/-$/, '');
+$('#rXlsx').onclick = () => exportXlsx(reportAssets(), rfile());
+$('#rCsv').onclick = () => { if (!secs().has('register') && !secs().has('ct') && !secs().has('verify')) return toast('CSV lists assets only. Use Excel for this report.'); exportCsv(reportAssets(), rfile()); };
 
 /* ---------- export ---------- */
 function rows(list) {
@@ -665,7 +689,7 @@ function rows(list) {
   }));
 }
 function exportXlsx(list, name) {
-  computeDups();
+  computeDups(); const sc = secs();
   if (!window.XLSX) return exportCsv(list, name);
   const m = repMeta(), wb = XLSX.utils.book_new();
   const DOWN = ['Grounded', 'Awaiting parts', 'In workshop'];
@@ -709,10 +733,10 @@ function exportXlsx(list, name) {
   if ((m.remarks || '').trim()) { D.push([]); D.push(['REMARKS']); D.push([m.remarks.trim()]); }
   const wd = XLSX.utils.aoa_to_sheet(D);
   wd['!cols'] = [{ wch: 46 }, { wch: 16 }, { wch: 16 }, { wch: 22 }, { wch: 14 }, { wch: 14 }, { wch: 12 }, { wch: 22 }];
-  XLSX.utils.book_append_sheet(wb, wd, 'Dashboard');
+  if (sc.has('summary')) XLSX.utils.book_append_sheet(wb, wd, 'Dashboard');
 
   // One tab per category
-  SHEETS.forEach(([tab, c]) => {
+  if (sc.has('register')) SHEETS.forEach(([tab, c]) => {
     const r = rows(catList(c));
     const ws = XLSX.utils.json_to_sheet(r.length ? r : [{ 'Note': 'No assets in this category' }]);
     ws['!cols'] = Object.keys(r[0] || { a: 1 }).map(k => ({ wch: Math.max(12, Math.min(40, k.length + 4)) }));
@@ -720,19 +744,20 @@ function exportXlsx(list, name) {
   });
 
   // Site verification
-  { const order = ['action', 'unrecorded', 'ghost', 'ok'];
+  if (sc.has('verify')) { const order = ['action', 'unrecorded', 'ghost', 'ok'];
     const vr = list.slice().sort((a, b) => order.indexOf(auditOf(a).k) - order.indexOf(auditOf(b).k)).map(a => ({ 'Audit category': AUDIT[auditOf(a).k].label, 'Category': a.cat, 'GCF No': a.gcfNo, 'Internal No': a.internalNo, 'Plate': a.plate, 'Description': a.description, 'Sighted on site': a.sighted || a.unrecorded ? 'Yes' : 'No', 'Date sighted': a.sightedDate ? fmtDate(a.sightedDate) : '', 'GCF sticker applied': a.sticker ? 'Yes' : 'No', 'CT expiry': a.ctExpiry ? fmtDate(a.ctExpiry) : 'None', 'Action needed': auditOf(a).issues.join('; '), 'Reason not sighted': auditOf(a).k === 'ghost' ? a.unaccReason : '', 'Notes': a.notes }));
     const wv = XLSX.utils.json_to_sheet(vr.length ? vr : [{ Note: 'No assets' }]); wv['!cols'] = [26, 14, 12, 12, 14, 24, 10, 13, 10, 13, 34, 32, 40].map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, wv, 'Site verification'); }
   // CT register
-  { const cr = ctRows(list).map(({ a, c, status }) => ({ 'GCF No': a.gcfNo, 'Internal No': a.internalNo, 'Plate': a.plate, 'Description': a.description, 'Category': a.cat, 'Site': a.site, 'CT certificate no': a.ctNo, 'CT issue date': a.ctIssue ? fmtDate(a.ctIssue) : '', 'CT expiry date': a.ctExpiry ? fmtDate(a.ctExpiry) : '', 'Days left': c.d === null ? '' : c.d, 'Status': status, 'CT sticker on vehicle': a.ctSticker ? 'Yes' : 'No', 'Sighted on site': a.sighted || a.unrecorded ? 'Yes' : 'No', 'Confirmed': a.ctConfirmed === false ? 'NOT YET' : 'Yes' }));
+  if (sc.has('ct')) { const cr = ctRows(list).map(({ a, c, status }) => ({ 'GCF No': a.gcfNo, 'Internal No': a.internalNo, 'Plate': a.plate, 'Description': a.description, 'Category': a.cat, 'Site': a.site, 'CT certificate no': a.ctNo, 'CT issue date': a.ctIssue ? fmtDate(a.ctIssue) : '', 'CT expiry date': a.ctExpiry ? fmtDate(a.ctExpiry) : '', 'Days left': c.d === null ? '' : c.d, 'Status': status, 'CT sticker on vehicle': a.ctSticker ? 'Yes' : 'No', 'Sighted on site': a.sighted || a.unrecorded ? 'Yes' : 'No', 'Confirmed': a.ctConfirmed === false ? 'NOT YET' : 'Yes' }));
     const wc = XLSX.utils.json_to_sheet(cr.length ? cr : [{ Note: 'No assets' }]); wc['!cols'] = [10, 12, 14, 26, 14, 14, 18, 13, 13, 9, 24, 12, 12, 11].map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, wc, 'CT register'); }
   // Faults
   const fl = []; list.forEach(a => faultsOf(a).forEach(f => fl.push({ 'Category': a.cat, 'GCF No': a.gcfNo, 'Internal No': a.internalNo, 'Plate': a.plate, 'Description': a.description, 'Checklist item': f.item, 'Fault detail': f.note })));
   const wf = XLSX.utils.json_to_sheet(fl.length ? fl : [{ 'Note': 'No open faults' }]);
   wf['!cols'] = [{ wch: 14 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 24 }, { wch: 36 }, { wch: 40 }];
-  XLSX.utils.book_append_sheet(wb, wf, 'Open faults');
+  if (sc.has('faults')) XLSX.utils.book_append_sheet(wb, wf, 'Open faults');
 
-  if (window.AR && AR.extra) AR.extra.sheets(wb);
+  if (window.AR && AR.extra) AR.extra.sheets(wb, sc);
+  if (!wb.SheetNames.length) { const w0 = XLSX.utils.aoa_to_sheet([['Nothing to report for this report type.']]); XLSX.utils.book_append_sheet(wb, w0, 'Report'); }
   const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
   download(`${name}-${todayISO()}.xlsx`, new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
 }
