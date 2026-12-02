@@ -471,3 +471,9 @@ body.r-none main::before { content: 'This account has no access yet. Ask an admi
   .atbl td:first-child { box-shadow: inset 4px 0 0 var(--navy); }
   .atbl tr.s-warn td:first-child { box-shadow: inset 4px 0 0 var(--warn); } .atbl tr.s-bad td:first-child { box-shadow: inset 4px 0 0 var(--bad); } .atbl tr.s-ok td:first-child { box-shadow: inset 4px 0 0 var(--ok); } .atbl tr.s-info td:first-child { box-shadow: inset 4px 0 0 var(--info); } .atbl tr.s-mute td:first-child { box-shadow: inset 4px 0 0 #98a1b3; }
 }
+
+@media (min-width: 720px) {
+  .tblwrap { max-height: calc(100vh - 120px); overflow: auto; scrollbar-width: auto; scrollbar-color: #7c879c #e3e7ee; }
+  .tblwrap::-webkit-scrollbar { height: 14px; width: 14px; } .tblwrap::-webkit-scrollbar-thumb { background: #7c879c; border-radius: 7px; border: 3px solid #e3e7ee; } .tblwrap::-webkit-scrollbar-track { background: #e3e7ee; }
+  .vswitch.hs[hidden] { display: none; }
+}

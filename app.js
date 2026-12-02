@@ -219,6 +219,7 @@ function renderRegister() {
   const tbl = wide.matches && ui.view === 'table';
   $$('#vSwitch button').forEach(b => b.classList.toggle('on', b.dataset.v === (tbl ? 'table' : 'cards')));
   $('#list').className = tbl ? 'list tview' : 'list';
+  $('#hScroll').hidden = !tbl;
   $('#list').innerHTML = !list.length ? `<div class="empty">No assets match. Tap Add asset to register one.</div>` : tbl ? tableHTML(list) : list.map(cardHTML).join('');
 }
 function tableHTML(list) {
@@ -241,6 +242,7 @@ function tableHTML(list) {
   }).join('');
   return `<div class="tblwrap"><table class="atbl"><thead><tr><th></th><th>Asset</th><th>Plate</th><th>Type</th><th>Description</th><th>Site / dept</th><th>Status</th><th>CT</th><th>Faults</th><th>Site check</th><th>Quick</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
+$('#hScroll').addEventListener('click', e => { const b = e.target.closest('[data-h]'), w = $('.tblwrap'); if (b && w) w.scrollBy({ left: +b.dataset.h * 360, behavior: 'smooth' }); });
 $('#vSwitch').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (!b) return; ui.view = b.dataset.v; try { localStorage.setItem('assetRegister.view', ui.view); } catch (x) {} renderRegister(); });
 (wide.addEventListener ? wide.addEventListener('change', () => renderRegister()) : 0);
 function cardHTML(a) {
@@ -1395,7 +1397,7 @@ $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(
 const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
 window.addEventListener('online', () => { net(); scheduleSync(); }); window.addEventListener('offline', net); net();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
-const APP_VERSION = 'v47';
+const APP_VERSION = 'v48';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   const had = !!navigator.serviceWorker.controller; let shown = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {

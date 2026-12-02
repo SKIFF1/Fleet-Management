@@ -1,4 +1,4 @@
-const CACHE = 'asset-register-v47';
+const CACHE = 'asset-register-v48';
 const FILES = ['./', './style.css', './app.js', './fleet.js', './xlsx.core.min.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png', './icons/apple-touch-icon.png'];
 
