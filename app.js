@@ -165,7 +165,7 @@ function filtered() {
 
 function renderRegister() {
   computeDups();
-  $('#siteLine').textContent = [S.settings.company, S.settings.site].filter(Boolean).join(' · ') || 'Trucks · Light vehicles · Trailers';
+  $('#siteLine').textContent = [S.settings.company, S.settings.site].filter(Boolean).join(' · ') || 'Trucks · Light vehicles · Trailers'; if (typeof APP_VERSION !== 'undefined') $('#siteLine').textContent += ' · ' + APP_VERSION;
   $('#banner').innerHTML = S.banner ? `<div class="banner"><span>Loaded ${SEED.length} vehicles from your Control Technique sheet. Check plates against the originals, or use Data, Import to load your own file.</span><button class="link" id="bannerClose">Dismiss</button></div>` : '';
   if (dupIds.size) { $('#banner').innerHTML += `<div class="banner dupban"><span><b>${dupIds.size} assets share a reference number</b> (GCF no, internal no or plate). Fix them so each reference is used once.</span><button class="link" id="showDup">Show them</button></div>`; $('#showDup').onclick = () => { ui.status = '__dup'; ui.cat = 'All'; renderRegister(); }; }
   { const tp = tidyPlan(); if (tp.length) { $('#banner').innerHTML += `<div class="banner"><span>${tp.length} assets do not follow the numbering format (GCF nn or GC nn, TRU-nn, LV-nn, TR-nn).</span><button class="link" id="tidyBtn">Review and fix</button></div>`; $('#tidyBtn').onclick = openTidy; } }
@@ -1166,7 +1166,16 @@ $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(
 const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
 window.addEventListener('online', () => { net(); scheduleSync(); }); window.addEventListener('offline', net); net();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
-if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
+const APP_VERSION = 'v37';
+if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+  const had = !!navigator.serviceWorker.controller; let shown = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!had || shown) return; shown = true;
+    const b = document.createElement('div'); b.className = 'updbar'; b.innerHTML = '<span>New version ready</span><button type="button">Reload</button>';
+    b.querySelector('button').onclick = () => location.reload(); document.body.appendChild(b);
+  });
+  navigator.serviceWorker.register('sw.js').then(r => { r.update().catch(() => {}); }).catch(() => {});
+}
 
 /* ---------- bridge for the fleet modules (fleet.js) ---------- */
 window.AR = {

@@ -11,7 +11,7 @@
   let D = Object.assign({}, EMPTY);
   try { D = Object.assign({}, EMPTY, JSON.parse(localStorage.getItem(CK)) || {}); } catch (e) { /* ignore */ }
   const ensured = new Set();
-  let err = '', loading = false, openId = null, editing = null, week = mondayOf(todayISO()), tFilter = 'All';
+  let err = '', loading = false, openId = null, editing = null, week = mondayOf(todayISO()), tFilter = 'All', tQuery = '', tOpen = new Set();
 
   /* ---------- dates ---------- */
   function addDays(iso, n) { const d = new Date(iso + 'T00:00:00'); d.setDate(d.getDate() + n); return iso2(d); }
@@ -69,7 +69,7 @@
         inA ? get('trip_cash?select=*&order=id&dispatch_id=' + inA) : none,
         inA ? get('trip_expenses?select=*&order=exp_date,id&dispatch_id=' + inA) : none,
         inA ? get('trip_recon?select=*&dispatch_id=' + inA) : none,
-        get('documents?select=id,title,doc_type,entity_type,entity_id,filename,mime,size_bytes,expiry_date,notes,uploaded_by,uploaded_at,storage_path&entity_type=eq.vehicle&storage_path=not.is.null&order=uploaded_at.desc').catch(() => [])]);
+        get('documents?select=id,title,doc_type,entity_type,entity_id,filename,mime,size_bytes,expiry_date,notes,uploaded_by,uploaded_at,storage_path&entity_type=eq.vehicle&order=uploaded_at.desc').catch(() => [])]);
       D = { vehicles, drivers, dispatches, lines, coup, checks, dchecks, hand, training, docs, vdocs, tnotes, cash, exps, recon, at: new Date().toISOString() };
       try { localStorage.setItem(CK, JSON.stringify(D)); } catch (e) { /* quota */ }
     } catch (e) { err = e.message || String(e); if (!quiet) toast(err.slice(0, 120)); }
@@ -410,33 +410,65 @@
   }
 
   /* ---------- TIMERS view ---------- */
-  function timerItems() {
+  function assetTimers() {
     const T = [];
-    D.vehicles.forEach(v => [['licence_expiry', 'Licence / road tax'], ['insurance_expiry', 'Insurance'], ['cof_expiry', 'Control technique (CT)']].forEach(([f, lab]) => T.push({ g: isTrailer(v) ? 'Trailer' : 'Vehicle', who: vlabel(v), what: lab, date: v[f], kind: 'veh', id: v.id, f })));
-    D.drivers.forEach(d => [['licence_expiry', 'Driving licence'], ['medical_expiry', 'Medical fitness']].forEach(([f, lab]) => T.push({ g: 'Driver', who: d.name, what: lab, date: d[f], kind: 'drv', id: d.id, f })));
-    D.training.forEach(t => { const d = drv(t.driver_id); T.push({ g: 'Training', who: d ? d.name : '?', what: t.title + (t.interval_days ? ` (every ${t.interval_days} d)` : ''), date: t.next_due_date, kind: 'trn', id: t.id, t }); });
-    D.docs.filter(x => !(x.storage_path && ['Insurance', 'Controle Technique'].includes(x.doc_type))).forEach(x => { const who = x.entity_type === 'vehicle' ? vlabel(veh(x.entity_id)) : x.entity_type === 'driver' ? (drv(x.entity_id) || {}).name : x.entity_type; T.push({ g: 'Document', who: who || '', what: x.title || x.doc_type, date: x.expiry_date, kind: 'doc', id: x.id }); });
-    return T.map(t => Object.assign(t, timerCls(t.date))).sort((a, b) => (a.d === null) - (b.d === null) || a.d - b.d);
+    const mk = (o, c) => Object.assign(o, timerCls(o.date), c);
+    D.vehicles.forEach(v => {
+      const g = isTrailer(v) ? 'Trailer' : isLV(v) ? 'Light vehicle' : 'Truck', base = { g, key: 'v' + v.id, who: vlabel(v), sub: (v.vehicle_type || g), vid: v.id };
+      typesFor(v).forEach(t => {
+        if (NO_DATE.includes(t)) { const have = vdocsOf(v.id).some(x => x.doc_type === t && x.storage_path); T.push(Object.assign({}, base, { what: t, date: '', nodate: true, have, k: 'nodate', cls: have ? 'ok' : 'mute', txt: have ? 'On file' : 'Not uploaded', d: null, kind: 'vdoc', id: v.id, type: t })); return; }
+        if (t === 'Insurance') T.push(mk(Object.assign({}, base, { what: t, date: v.insurance_expiry, kind: 'veh', id: v.id, f: 'insurance_expiry' })));
+        else if (t === 'Controle Technique') T.push(mk(Object.assign({}, base, { what: t, date: v.cof_expiry, kind: 'veh', id: v.id, f: 'cof_expiry' })));
+        else T.push(mk(Object.assign({}, base, { what: t, date: vdocExpiry(v.id, t), kind: 'vdoc', id: v.id, type: t })));
+      });
+      if (v.licence_expiry) T.push(mk(Object.assign({}, base, { what: 'Road licence / tax', date: v.licence_expiry, kind: 'veh', id: v.id, f: 'licence_expiry' })));
+    });
+    D.drivers.forEach(d => {
+      const base = { g: 'Driver', key: 'd' + d.id, who: d.name, sub: 'Driver' + (d.phone ? ' · ' + d.phone : ''), did: d.id };
+      [['licence_expiry', 'Driving licence'], ['medical_expiry', 'Medical fitness']].forEach(([f, lab]) => T.push(mk(Object.assign({}, base, { what: lab, date: d[f], kind: 'drv', id: d.id, f }))));
+    });
+    D.training.forEach(t => { const d = drv(t.driver_id); if (!d) return; T.push(mk({ g: 'Driver', key: 'd' + d.id, who: d.name, sub: 'Driver' + (d.phone ? ' · ' + d.phone : ''), did: d.id, what: 'Training: ' + t.title + (t.interval_days ? ` (every ${t.interval_days} d)` : ''), date: t.next_due_date, kind: 'trn', id: t.id, t })); });
+    D.docs.filter(x => x.entity_type !== 'vehicle').forEach(x => { const dd = x.entity_type === 'driver' ? drv(x.entity_id) : null; T.push(mk(dd ? { g: 'Driver', key: 'd' + dd.id, who: dd.name, sub: 'Driver', did: dd.id, what: x.title || x.doc_type, date: x.expiry_date, kind: 'doc', id: x.id } : { g: 'Other', key: 'o', who: 'Other documents', sub: '', what: (x.title || x.doc_type) + (x.entity_type ? ' (' + x.entity_type + ')' : ''), date: x.expiry_date, kind: 'doc', id: x.id })); });
+    return T;
   }
+  function timerItems() {
+    return assetTimers().filter(t => !t.nodate).map(t => Object.assign({}, t, t.g === 'Truck' || t.g === 'Light vehicle' ? { g: 'Vehicle' } : {})).sort((a, b) => (a.d === null) - (b.d === null) || a.d - b.d);
+  }
+  const barPct = t => t.k === 'expired' ? 100 : t.k === 'none' || t.k === 'nodate' ? 0 : Math.max(4, Math.min(100, Math.round(t.d / 365 * 100)));
+  const RANK = { expired: 0, soon: 1, none: 2, ok: 3, nodate: 4 };
   function renderTimers() {
-    const el = $('#view-timers'), all = timerItems();
-    const f = tFilter, shown = all.filter(t => f === 'All' || (f === 'Due' ? ['expired', 'soon'].includes(t.k) : f === 'Not set' ? t.k === 'none' : t.g === f || (f === 'Vehicle' && t.g === 'Trailer')));
-    const cnt = k => all.filter(t => t.k === k).length;
+    const el = $('#view-timers'), all = assetTimers(), dated = all.filter(t => !t.nodate);
+    const cnt = k => dated.filter(t => t.k === k).length;
+    const gm = new Map(); all.forEach(t => { if (!gm.has(t.key)) gm.set(t.key, { key: t.key, g: t.g, who: t.who, sub: t.sub, vid: t.vid, did: t.did, items: [] }); gm.get(t.key).items.push(t); });
+    const groups = [...gm.values()].map(g => { const ds = g.items.filter(t => !t.nodate); g.n = { expired: 0, soon: 0, ok: 0, none: 0 }; ds.forEach(t => g.n[t.k]++); g.worst = ds.length ? ds.slice().sort((a, b) => RANK[a.k] - RANK[b.k])[0].k : 'ok'; g.dated = ds.length; return g; })
+      .sort((a, b) => RANK[a.worst] - RANK[b.worst] || a.who.localeCompare(b.who));
+    const f = tFilter, q = (tQuery || '').toLowerCase();
+    const shown = groups.filter(g => (f === 'All' || (f === 'Due' ? g.n.expired + g.n.soon > 0 : f === 'Not set' ? g.n.none > 0 : g.g === f)) && (!q || g.who.toLowerCase().includes(q)));
+    const gcls = k => k === 'expired' ? 'bad' : k === 'soon' ? 'warn' : k === 'none' ? 'mute' : 'ok';
+    const gsum = g => [g.n.expired ? g.n.expired + ' expired' : '', g.n.soon ? g.n.soon + ' due' : '', g.n.none ? g.n.none + ' no date' : '', g.n.ok ? g.n.ok + ' valid' : ''].filter(Boolean).join(' · ');
     el.innerHTML = `
       <div class="sheet-head"><h2>Timers</h2><button class="btn" id="tRef">${loading ? 'Loading...' : 'Refresh'}</button></div>
       ${gate()}
-      <div class="sumgrid tm"><div><b class="t-bad">${cnt('expired')}</b><span>Expired</span></div><div><b class="t-warn">${cnt('soon')}</b><span>Within 30 days</span></div><div><b class="t-ok">${cnt('ok')}</b><span>Valid</span></div><div><b>${cnt('none')}</b><span>No date</span></div></div>
-      <div class="chips">${['All', 'Due', 'Vehicle', 'Driver', 'Training', 'Document', 'Not set'].map(c => `<button class="chip ${f === c ? 'on' : ''}" data-f="${c}">${c === 'Due' ? 'Due or expired' : c}</button>`).join('')}</div>
-      <div class="row"><button class="btn" id="addTrn">Add training</button><button class="btn" id="addDoc">Add document timer</button><button class="btn" id="addD">Add driver</button><button class="btn" id="vDocsT">Vehicle documents</button></div>
-      ${shown.map((t, i) => `<div class="timer ${t.cls}"><div><b>${esc(t.what)}</b><div class="muted">${esc(t.g)} · ${esc(t.who)}</div>${t.date ? `<div class="muted">${fmtDate(t.date)}</div>` : ''}</div><div class="tright"><span class="pill ${t.cls}">${esc(t.txt)}</span><button class="link" data-e="${all.indexOf(t)}">${t.kind === 'trn' ? 'Update' : 'Set date'}</button></div></div>`).join('') || '<div class="muted">Nothing to show.</div>'}`;
+      <div class="sumgrid tm"><div><b class="t-bad">${cnt('expired')}</b><span>Expired</span></div><div><b class="t-warn">${cnt('soon')}</b><span>Due 30 d</span></div><div><b class="t-ok">${cnt('ok')}</b><span>Valid</span></div><div><b>${cnt('none')}</b><span>No date</span></div></div>
+      <input id="tq" type="search" placeholder="Search reg number or name" value="${esc(tQuery || '')}" autocomplete="off">
+      <div class="chips">${['All', 'Due', 'Truck', 'Light vehicle', 'Trailer', 'Driver', 'Not set'].map(c => `<button class="chip ${f === c ? 'on' : ''}" data-f="${c}">${c === 'Due' ? 'Due or expired' : c}</button>`).join('')}</div>
+      <div class="row"><button class="btn" id="addTrn">Add training</button><button class="btn" id="addD">Add driver</button><button class="btn" id="vDocsT">Documents</button></div>
+      ${shown.map(g => { const open = tOpen.has(g.key), pct = g.dated ? Math.round(g.n.ok / g.dated * 100) : 0; return `<div class="agrp ${gcls(g.worst)}"><button class="ahead" data-g="${g.key}"><div class="at"><b>${esc(g.who)}</b><span class="muted">${esc(g.g)}${g.sub && g.sub !== g.g ? ' · ' + esc(g.sub) : ''}</span></div><div class="as"><span class="muted">${esc(gsum(g)) || 'no dates'}</span><div class="bar ${gcls(g.worst)}"><i style="width:${pct}%"></i></div></div><span class="chev">${open ? '▾' : '▸'}</span></button>
+        ${open ? `<div class="abody">${g.items.map(t => { const idx = all.indexOf(t); return `<div class="trow"><div class="tl"><span>${esc(t.what)}</span><span class="tdt ${t.nodate ? '' : 't-' + t.cls}">${t.date ? esc(fmtDate(t.date)) + ' · ' : ''}${esc(t.txt)}</span></div>${t.nodate ? '' : `<div class="bar ${t.cls}"><i style="width:${barPct(t)}%"></i></div>`}<button class="link" data-e="${idx}">${t.kind === 'trn' ? 'Update' : t.nodate ? (t.have ? 'Replace' : 'Upload') : 'Set date'}</button></div>`; }).join('')}
+          <div class="row">${g.vid ? `<button class="btn" data-vdoc="${g.vid}">Files</button>` : ''}${g.did ? `<button class="btn" data-dedit="${g.did}">Edit driver</button>` : ''}</div></div>` : ''}</div>`; }).join('') || '<div class="muted">Nothing matches. Add vehicles from the register in Trips, or clear the filter.</div>'}`;
     $('#tRef').onclick = () => loadAll(false);
     if ($('#retry')) $('#retry').onclick = () => loadAll(false);
+    const qi = $('#tq'); qi.oninput = () => { tQuery = qi.value; const pos = qi.selectionStart; renderTimers(); const n = $('#tq'); n.focus(); n.setSelectionRange(pos, pos); };
     $$('[data-f]', el).forEach(b => b.onclick = () => { tFilter = b.dataset.f; renderTimers(); });
+    $$('[data-g]', el).forEach(b => b.onclick = () => { const k = b.dataset.g; if (tOpen.has(k)) tOpen.delete(k); else tOpen.add(k); renderTimers(); });
     $('#addD').onclick = () => driverModal(null, renderTimers);
-    $('#addTrn').onclick = addTraining; $('#addDoc').onclick = addDocTimer; $('#vDocsT').onclick = () => vehList('');
+    $('#addTrn').onclick = addTraining; $('#vDocsT').onclick = () => vehList('');
     $$('[data-e]', el).forEach(b => b.onclick = () => editTimer(all[+b.dataset.e]));
+    $$('[data-vdoc]', el).forEach(b => b.onclick = () => vehDocs(+b.dataset.vdoc));
+    $$('[data-dedit]', el).forEach(b => b.onclick = () => driverModal(drv(+b.dataset.dedit), renderTimers));
   }
   function editTimer(t) {
+    if (t.kind === 'vdoc') return addVehDoc(veh(t.id), t.type, closeModal);
     if (t.kind === 'trn') {
       const tr = t.t;
       openModal(`<h3>${esc(t.what)}</h3><div class="muted">${esc(t.who)}</div>
@@ -585,7 +617,7 @@
       const files = vdocsOf(id).filter(x => x.doc_type === t), exp = vdocExpiry(id, t) || (t === 'Insurance' ? v.insurance_expiry : t === 'Controle Technique' ? v.cof_expiry : '');
       const tc = exp ? timerCls(exp) : null;
       return `<div class="plgrp"><div class="plrow dh"><b>${esc(t)}</b><span class="dr">${NO_DATE.includes(t) ? '' : (tc ? `<span class="pill ${tc.cls}">${esc(fmtDate(exp))} · ${esc(tc.txt)}</span>` : '<span class="pill bad">No date</span>')}<button class="btn" data-add="${esc(t)}">+</button></span></div>
-        ${files.map(f => `<div class="plrow"><span>${esc(f.filename || 'file')}<br><span class="muted">${esc((f.uploaded_at || '').slice(0, 10))}${f.expiry_date ? ' · exp ' + esc(fmtDate(f.expiry_date)) : ''}${f.notes ? ' · ' + esc(f.notes) : ''}</span></span><span><button class="link" data-view="${f.id}">View</button> <button class="link" data-del="${f.id}">Delete</button></span></div>`).join('')}</div>`;
+        ${files.map(f => `<div class="plrow"><span>${esc(f.filename || 'Date only')}<br><span class="muted">${esc((f.uploaded_at || '').slice(0, 10))}${f.expiry_date ? ' · exp ' + esc(fmtDate(f.expiry_date)) : ''}${f.notes ? ' · ' + esc(f.notes) : ''}</span></span><span>${f.storage_path ? `<button class="link" data-view="${f.id}">View</button> ` : ''}<button class="link" data-del="${f.id}">Delete</button></span></div>`).join('')}</div>`;
     }).join('');
     openModal(`<h3>${esc(v.reg)} documents</h3><div class="muted">${esc(v.model || '')} · ${esc(v.vehicle_type || '')}</div>${rows}<div class="row"><button class="btn" id="vdb">Back to vehicles</button><button class="btn" id="vdx">Close</button></div>`);
     $('#vdb').onclick = () => vehList(''); $('#vdx').onclick = closeModal;
@@ -594,31 +626,32 @@
       const f = D.vdocs.find(x => x.id === +b.dataset.view); const r = await storage('POST', 'object/sign/fleet-uploads/' + f.storage_path, JSON.stringify({ expiresIn: 300 }), 'application/json');
       const url = AR.SB_URL + '/storage/v1' + r.signedURL; window.open(url, '_blank');
     }));
-    $$('[data-del]', modal()).forEach(b => b.onclick = () => { const f = D.vdocs.find(x => x.id === +b.dataset.del); if (!confirm('Delete ' + (f.filename || 'this file') + '?')) return; act(async () => {
-      try { await storage('DELETE', 'object/fleet-uploads/' + f.storage_path); } catch (e) { /* file may already be gone */ }
+    $$('[data-del]', modal()).forEach(b => b.onclick = () => { const f = D.vdocs.find(x => x.id === +b.dataset.del); if (!confirm('Delete ' + (f.filename || 'this entry') + '?')) return; act(async () => {
+      if (f.storage_path) { try { await storage('DELETE', 'object/fleet-uploads/' + f.storage_path); } catch (e) { /* file may already be gone */ } }
       await api('DELETE', 'documents?id=eq.' + f.id); await loadAll(true); vehDocs(id);
     }, 'Deleted'); });
   }
-  function addVehDoc(v, type) {
+  function addVehDoc(v, type, back) {
+    const done = () => (back ? back() : vehDocs(v.id));
     const dated = !NO_DATE.includes(type);
     openModal(`<h3>${esc(type)}</h3><div class="muted">${esc(v.reg)}</div>
-      <label>Photo or PDF<input type="file" id="df" accept="image/*,application/pdf"></label>
+      <label>Photo or PDF${dated ? ' (optional)' : ''}<input type="file" id="df" accept="image/*,application/pdf"></label>
       ${dated ? `<label>Expiry date<input type="date" id="dx" value="${esc(vdocExpiry(v.id, type) || '')}"></label>` : ''}
       <label>Note<input id="dn" placeholder="optional"></label>
       <div class="row"><button class="btn primary" id="dok">Upload</button><button class="btn" id="dno">Cancel</button></div>`);
-    $('#dno').onclick = () => vehDocs(v.id);
+    $('#dno').onclick = done;
     $('#dok').onclick = () => {
       const f0 = $('#df').files[0], exp = dated ? $('#dx').value : '';
-      if (!f0) return toast('Choose a photo or PDF'); if (dated && !exp) return toast('Enter the expiry date shown on the document');
-      if (f0.size > 15 * 1024 * 1024) return toast('File is too large (15 MB maximum)');
+      if (!f0 && !dated) return toast('Choose a photo or PDF'); if (dated && !exp) return toast('Enter the expiry date shown on the document');
+      if (f0 && f0.size > 15 * 1024 * 1024) return toast('File is too large (15 MB maximum)');
       const note = $('#dn').value.trim(); $('#dok').disabled = true; $('#dok').textContent = 'Uploading...';
       act(async () => {
-        const f = await shrink(f0), ext = (f.name.match(/\.(\w+)$/) || [0, 'bin'])[1].toLowerCase(), path = `vehicles/${v.id}/${Date.now()}.${ext}`;
-        await storage('POST', 'object/fleet-uploads/' + path, f, f.type || 'application/octet-stream');
-        try { await api('POST', 'documents', { title: type, doc_type: type, entity_type: 'vehicle', entity_id: v.id, filename: type + ' ' + v.reg + '.' + ext, mime: f.type || '', size_bytes: f.size, expiry_date: exp || null, notes: note, source: 'PWA', uploaded_by: who(), uploaded_at: stamp(), storage_path: path }); }
-        catch (e) { try { await storage('DELETE', 'object/fleet-uploads/' + path); } catch (x) { /* ignore */ } throw e; }
+        const f = f0 ? await shrink(f0) : null, ext = f ? (f.name.match(/\.(\w+)$/) || [0, 'bin'])[1].toLowerCase() : '', path = f ? `vehicles/${v.id}/${Date.now()}.${ext}` : null;
+        if (f) await storage('POST', 'object/fleet-uploads/' + path, f, f.type || 'application/octet-stream');
+        try { await api('POST', 'documents', { title: type, doc_type: type, entity_type: 'vehicle', entity_id: v.id, filename: f ? type + ' ' + v.reg + '.' + ext : '', mime: f ? f.type || '' : '', size_bytes: f ? f.size : 0, expiry_date: exp || null, notes: note, source: 'PWA', uploaded_by: who(), uploaded_at: stamp(), storage_path: path }); }
+        catch (e) { if (path) { try { await storage('DELETE', 'object/fleet-uploads/' + path); } catch (x) { /* ignore */ } } throw e; }
         if (exp && (type === 'Insurance' || type === 'Controle Technique')) await rpc('save_vehicle', { p: { id: v.id, reg: v.reg, licence_expiry: v.licence_expiry || '', insurance_expiry: type === 'Insurance' ? exp : (v.insurance_expiry || ''), cof_expiry: type === 'Controle Technique' ? exp : (v.cof_expiry || '') } });
-        await loadAll(true); vehDocs(v.id);
+        await loadAll(true); done();
       }, 'Uploaded');
     };
   }
