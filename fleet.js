@@ -205,7 +205,8 @@
     if (planned && !ch.length && !ensured.has(d.id)) { ensured.add(d.id); act(async () => { await rpc('ensure_checks', { p_dispatch: d.id }); await loadAll(true); }); }
     el.innerHTML = `
       <div class="sheet-head"><h2>${esc(d.ref)}</h2><button class="link" id="back">Back to week</button></div>
-      <div class="fc">
+      <div class="tgrid"><div class="ta">
+      <div class="fc o1">
         <div class="trip-h">${chip(d.status, d.status === 'Planned' ? 'warn' : d.status === 'In transit' ? 'ok' : 'mute')}<span class="muted">${fmtDate(d.date)}${d.started_at ? ' · left ' + esc(d.started_at.slice(11, 16)) : ''}</span></div>
         <dl class="kv">
           <dt>Driver</dt><dd>${esc(dr ? dr.name : 'None')}${dr && dr.phone ? ` · <a href="tel:${esc(dr.phone)}">${esc(dr.phone)}</a>` : ''}</dd>
@@ -218,18 +219,21 @@
         <h4>Load on this trip</h4>
         ${ls.length ? `<table class="mini"><thead><tr><th>Product</th><th>Qty</th><th>Weight t</th></tr></thead><tbody>${ls.map(l => `<tr><td>${esc(l.product)}${l.description ? '<br><span class="muted">' + esc(l.description) + '</span>' : ''}</td><td>${l.quantity || ''} ${esc(l.unit || '')}</td><td>${l.weight_t || ''}</td></tr>`).join('')}</tbody></table><div class="muted">Total ${d.tonnage || 0} t</div>` : '<div class="muted">No load lines</div>'}
       </div>
-      ${planned ? `<div class="fc ready ${r.ready ? 'go' : ''}">
+      ${planned ? `<div class="fc o2 ready ${r.ready ? 'go' : ''}">
         <h4>Ready to dispatch?</h4>
         <ol class="steps"><li class="${r.vOk === 21 && !r.vFail ? 'done' : ''}">Vehicle prechecks ${r.vOk}/21</li><li class="${r.dTot && r.dOk === r.dTot ? 'done' : ''}">Document checks ${r.dTot ? r.dOk + '/' + r.dTot : 'not started'}</li><li class="${r.signed ? 'done' : ''}">Driver countersign</li></ol>
         ${r.ready ? '' : `<div class="muted">Still needed: ${esc(r.missing.join(', '))}</div>`}
         <label>Dispatch time<input type="datetime-local" id="tAt" value="${nowLocal()}"></label>
         <button class="btn primary" id="startBtn" ${r.ready ? '' : 'disabled'}>Start trip</button>
       </div>` : ''}
-      <div class="fc"><h4>1. Vehicle prechecks (pass or fail)</h4>${checksHTML(d, ch, planned)}</div>
-      <div class="fc"><h4>2. Document checks (horse, trailers, driver)</h4>${dc.length ? docChecksHTML(d, dc, planned) : (planned ? '<button class="btn primary" id="docStart">Start document checks</button>' : '<div class="muted">No document checks recorded.</div>')}</div>
-      ${planned ? `<div class="fc"><h4>3. Driver countersign</h4><label class="chk"><input type="checkbox" id="sign" ${r.signed ? 'checked' : ''}> ${esc(dr ? dr.name : 'Driver')} confirms the vehicle was checked, documents are valid and the load was briefed.</label></div>` : ''}
-      ${notesHTML(d)}
-      ${reconHTML(d)}
+      </div><div class="tb">
+      <div class="fc o3"><h4>1. Vehicle prechecks (pass or fail)</h4>${checksHTML(d, ch, planned)}</div>
+      <div class="fc o4"><h4>2. Document checks (horse, trailers, driver)</h4>${dc.length ? docChecksHTML(d, dc, planned) : (planned ? '<button class="btn primary" id="docStart">Start document checks</button>' : '<div class="muted">No document checks recorded.</div>')}</div>
+      </div><div class="ta2">
+      ${planned ? `<div class="fc o5"><h4>3. Driver countersign</h4><label class="chk"><input type="checkbox" id="sign" ${r.signed ? 'checked' : ''}> ${esc(dr ? dr.name : 'Driver')} confirms the vehicle was checked, documents are valid and the load was briefed.</label></div>` : ''}
+      <div class="o6">${notesHTML(d)}</div>
+      <div class="o7">${reconHTML(d)}</div>
+      </div></div>
       <div class="row">${planned ? '<button class="btn" id="editTrip">Edit trip</button>' : ''}<button class="btn" id="tripXls">Trip report (Excel)</button><button class="btn danger" id="delTrip">Delete trip</button></div>`;
     $('#back').onclick = () => { openId = null; renderTrips(); };
     bindMoney(el, d);
@@ -285,17 +289,17 @@
     el.innerHTML = `
       <div class="sheet-head"><h2>${ex ? 'Edit trip' : 'Plan trip'}</h2><button class="link" id="fCancel">Cancel</button></div>
       <form id="tripForm" class="fc" autocomplete="off" novalidate>
-        <div class="grid">
+        <div class="grid tf">
           <label>Trip ref<input data-t="ref" value="${esc(f.ref)}"></label>
           <label>Dispatch date<input type="date" data-t="date" value="${esc(f.date)}"></label>
-          <label class="span2">Horse (truck)<select data-t="vehicle_id">${opt(horses(), f.vehicle_id, vlabel)}</select></label>
-          ${[0, 1, 2].map(i => `<label class="span2">Trailer ${i + 1}${i ? ' (optional)' : ''}<select data-tr="${i}">${opt(trailers(), tr[i], vlabel)}</select></label>`).join('')}
-          <label class="span2">Driver<select data-t="driver_id">${opt(D.drivers, f.driver_id, d => d.name)}</select></label>
+          <label class="w2">Driver<select data-t="driver_id">${opt(D.drivers, f.driver_id, d => d.name)}</select></label>
+          <label>Horse (truck)<select data-t="vehicle_id">${opt(horses(), f.vehicle_id, vlabel)}</select></label>
+          ${[0, 1, 2].map(i => `<label>Trailer ${i + 1}${i ? ' (optional)' : ''}<select data-tr="${i}">${opt(trailers(), tr[i], vlabel)}</select></label>`).join('')}
           <label>Customer<input data-t="customer" value="${esc(f.customer || '')}"></label>
-          <label>Distance (km)<input type="number" step="any" inputmode="decimal" data-t="distance_km" value="${esc(f.distance_km || '')}"></label>
           <label>From<input data-t="origin" value="${esc(f.origin || '')}"></label>
           <label>To<input data-t="destination" value="${esc(f.destination || '')}"></label>
-          <label class="span2">Notes<textarea rows="2" data-t="notes">${esc(f.notes || '')}</textarea></label>
+          <label>Distance (km)<input type="number" step="any" inputmode="decimal" data-t="distance_km" value="${esc(f.distance_km || '')}"></label>
+          <label class="wall">Notes<textarea rows="2" data-t="notes">${esc(f.notes || '')}</textarea></label>
         </div>
         <h4>Load</h4>
         ${lines.map((l, i) => `<div class="lrow"><input data-l="${i}" data-k="product" placeholder="Product" value="${esc(l.product)}"><input data-l="${i}" data-k="description" placeholder="Description" value="${esc(l.description || '')}"><input data-l="${i}" data-k="quantity" type="number" step="any" inputmode="decimal" placeholder="Qty" value="${esc(l.quantity || '')}"><input data-l="${i}" data-k="unit" placeholder="Unit" value="${esc(l.unit || 't')}"><input data-l="${i}" data-k="weight_t" type="number" step="any" inputmode="decimal" placeholder="Weight t" value="${esc(l.weight_t || '')}">${lines.length > 1 ? `<button type="button" class="link" data-rl="${i}">Remove</button>` : ''}</div>`).join('')}
