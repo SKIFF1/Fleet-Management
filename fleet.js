@@ -410,6 +410,18 @@
   }
 
   /* ---------- TIMERS view ---------- */
+  const regAsset = v => AR.assets().find(a => [a.plate, a.gcfNo, a.internalNo].some(x => normReg(x) && normReg(x) === normReg(v.reg)));
+  const ctFromReg = v => { const a = regAsset(v); return a && a.ctExpiry ? a.ctExpiry : ''; };
+  const bestCt = v => { const r = ctFromReg(v); return r && (!v.cof_expiry || r > v.cof_expiry) ? r : (v.cof_expiry || ''); };
+  const ctBehind = () => D.vehicles.filter(v => ctFromReg(v) && ctFromReg(v) > (v.cof_expiry || ''));
+  function syncCt() {
+    const list = ctBehind(); if (!list.length) return toast('Nothing to update');
+    act(async () => {
+      let n = 0, bad = [];
+      for (const v of list) { try { await rpc('save_vehicle', { p: { id: v.id, reg: v.reg, licence_expiry: v.licence_expiry || '', insurance_expiry: v.insurance_expiry || '', cof_expiry: ctFromReg(v) } }); n++; } catch (e) { bad.push(v.reg + ': ' + e.message); } }
+      await loadAll(true); toast(n + ' CT date' + (n === 1 ? '' : 's') + ' updated' + (bad.length ? ', ' + bad.length + ' failed: ' + bad[0] : ''));
+    });
+  }
   function assetTimers() {
     const T = [];
     const mk = (o, c) => Object.assign(o, timerCls(o.date), c);
@@ -418,7 +430,7 @@
       typesFor(v).forEach(t => {
         if (NO_DATE.includes(t)) { const have = vdocsOf(v.id).some(x => x.doc_type === t && x.storage_path); T.push(Object.assign({}, base, { what: t, date: '', nodate: true, have, k: 'nodate', cls: have ? 'ok' : 'mute', txt: have ? 'On file' : 'Not uploaded', d: null, kind: 'vdoc', id: v.id, type: t })); return; }
         if (t === 'Insurance') T.push(mk(Object.assign({}, base, { what: t, date: v.insurance_expiry, kind: 'veh', id: v.id, f: 'insurance_expiry' })));
-        else if (t === 'Controle Technique') T.push(mk(Object.assign({}, base, { what: t, date: v.cof_expiry, kind: 'veh', id: v.id, f: 'cof_expiry' })));
+        else if (t === 'Controle Technique') T.push(mk(Object.assign({}, base, { what: t, date: bestCt(v), fromReg: bestCt(v) !== (v.cof_expiry || ''), kind: 'veh', id: v.id, f: 'cof_expiry' })));
         else T.push(mk(Object.assign({}, base, { what: t, date: vdocExpiry(v.id, t), kind: 'vdoc', id: v.id, type: t })));
       });
       if (v.licence_expiry) T.push(mk(Object.assign({}, base, { what: 'Road licence / tax', date: v.licence_expiry, kind: 'veh', id: v.id, f: 'licence_expiry' })));
@@ -450,17 +462,19 @@
       <div class="sheet-head"><h2>Timers</h2><button class="btn" id="tRef">${loading ? 'Loading...' : 'Refresh'}</button></div>
       ${gate()}
       <div class="sumgrid tm"><div><b class="t-bad">${cnt('expired')}</b><span>Expired</span></div><div><b class="t-warn">${cnt('soon')}</b><span>Due 30 d</span></div><div><b class="t-ok">${cnt('ok')}</b><span>Valid</span></div><div><b>${cnt('none')}</b><span>No date</span></div></div>
+      ${ctBehind().length ? `<div class="banner"><span><b>${ctBehind().length}</b> CT date${ctBehind().length === 1 ? '' : 's'} in the register ${ctBehind().length === 1 ? 'is' : 'are'} newer than the fleet records.</span><button class="link" id="ctSync">Update fleet</button></div>` : ''}
       <input id="tq" type="search" placeholder="Search reg number or name" value="${esc(tQuery || '')}" autocomplete="off">
       <div class="chips">${['All', 'Due', 'Truck', 'Light vehicle', 'Trailer', 'Driver', 'Not set'].map(c => `<button class="chip ${f === c ? 'on' : ''}" data-f="${c}">${c === 'Due' ? 'Due or expired' : c}</button>`).join('')}</div>
       <div class="row"><button class="btn" id="addTrn">Add training</button><button class="btn" id="addD">Add driver</button><button class="btn" id="vDocsT">Documents</button></div>
       ${shown.map(g => { const open = tOpen.has(g.key), pct = g.dated ? Math.round(g.n.ok / g.dated * 100) : 0; return `<div class="agrp ${gcls(g.worst)}"><button class="ahead" data-g="${g.key}"><div class="at"><b>${esc(g.who)}</b><span class="muted">${esc(g.g)}${g.sub && g.sub !== g.g ? ' · ' + esc(g.sub) : ''}</span></div><div class="as"><span class="muted">${esc(gsum(g)) || 'no dates'}</span><div class="bar ${gcls(g.worst)}"><i style="width:${pct}%"></i></div></div><span class="chev">${open ? '▾' : '▸'}</span></button>
-        ${open ? `<div class="abody">${g.items.map(t => { const idx = all.indexOf(t); return `<div class="trow"><div class="tl"><span>${esc(t.what)}</span><span class="tdt ${t.nodate ? '' : 't-' + t.cls}">${t.date ? esc(fmtDate(t.date)) + ' · ' : ''}${esc(t.txt)}</span></div>${t.nodate ? '' : `<div class="bar ${t.cls}"><i style="width:${barPct(t)}%"></i></div>`}<button class="link" data-e="${idx}">${t.kind === 'trn' ? 'Update' : t.nodate ? (t.have ? 'Replace' : 'Upload') : 'Set date'}</button></div>`; }).join('')}
+        ${open ? `<div class="abody">${g.items.map(t => { const idx = all.indexOf(t); return `<div class="trow"><div class="tl"><span>${esc(t.what)}</span><span class="tdt ${t.nodate ? '' : 't-' + t.cls}">${t.date ? esc(fmtDate(t.date)) + ' · ' : ''}${esc(t.txt)}${t.fromReg ? ' · from register' : ''}</span></div>${t.nodate ? '' : `<div class="bar ${t.cls}"><i style="width:${barPct(t)}%"></i></div>`}<button class="link" data-e="${idx}">${t.kind === 'trn' ? 'Update' : t.nodate ? (t.have ? 'Replace' : 'Upload') : 'Set date'}</button></div>`; }).join('')}
           <div class="row">${g.vid ? `<button class="btn" data-vdoc="${g.vid}">Files</button>` : ''}${g.did ? `<button class="btn" data-dedit="${g.did}">Edit driver</button>` : ''}</div></div>` : ''}</div>`; }).join('') || '<div class="muted">Nothing matches. Add vehicles from the register in Trips, or clear the filter.</div>'}`;
     $('#tRef').onclick = () => loadAll(false);
     if ($('#retry')) $('#retry').onclick = () => loadAll(false);
     const qi = $('#tq'); qi.oninput = () => { tQuery = qi.value; const pos = qi.selectionStart; renderTimers(); const n = $('#tq'); n.focus(); n.setSelectionRange(pos, pos); };
     $$('[data-f]', el).forEach(b => b.onclick = () => { tFilter = b.dataset.f; renderTimers(); });
     $$('[data-g]', el).forEach(b => b.onclick = () => { const k = b.dataset.g; if (tOpen.has(k)) tOpen.delete(k); else tOpen.add(k); renderTimers(); });
+    if ($('#ctSync')) $('#ctSync').onclick = syncCt;
     $('#addD').onclick = () => driverModal(null, renderTimers);
     $('#addTrn').onclick = addTraining; $('#vDocsT').onclick = () => vehList('');
     $$('[data-e]', el).forEach(b => b.onclick = () => editTimer(all[+b.dataset.e]));
