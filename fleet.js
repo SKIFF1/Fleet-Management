@@ -357,7 +357,7 @@
     const td = (editing && editing.td) || {};
     const dateRow = item => `<div class="plrow"><span>${esc(item)}</span><input type="date" class="tdate" data-td="${v.id}|${esc(item)}" value="${esc(td[v.id + '|' + item] || '')}" aria-label="${esc(item)} expiry"></div>`;
     const paper = txt => `<div class="plrow"><span>${esc(txt)}</span><span class="muted">check the paper copy</span></div>`;
-    return `<div class="plgrp"><b>${esc(label)}</b> ${esc(vlabel(v))}${label === 'Horse' ? paper('Registration (carte grise)') : paper("Demande d'immatriculation")}${dateRow('Transport route authorization')}${chipFor('Insurance', v.insurance_expiry)}${chipFor('Controle Technique', v.cof_expiry)}${dateRow('Carte de stationnement')}${dateRow('Vignette (impôt + TSCR)')}<div class="muted">Enter the expiry date of each document you hold.</div></div>`;
+    return `<div class="plgrp"><b>${esc(label)}</b> ${esc(vlabel(v))}${label === 'Trailer' ? paper("Demande d'immatriculation") : paper('Registration (carte grise)')}${/pickup|ldv|light/i.test(v.vehicle_type || '') && label !== 'Trailer' ? '' : dateRow('Transport route authorization')}${chipFor('Insurance', v.insurance_expiry)}${chipFor('Controle Technique', v.cof_expiry)}${dateRow('Carte de stationnement')}${dateRow('Vignette (impôt + TSCR)')}<div class="muted">Enter the expiry date of each document you hold.</div></div>`;
   }
   function planPanelHTML(f, tr) {
     const dr = drv(+f.driver_id), hv = veh(+f.vehicle_id);
