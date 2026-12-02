@@ -580,9 +580,11 @@ function repMeta() {
 
 /* ---------- report types ---------- */
 const RTYPES = {
-  full: { label: 'Full report', title: 'Fleet Asset Register Report', sec: ['summary', 'verify', 'register', 'ct', 'docreg', 'faults', 'dispatch', 'recon', 'timers'] },
+  full: { label: 'Full report', title: 'Fleet Asset Register Report', sec: ['summary', 'verify', 'register', 'ct', 'docreg', 'faults', 'drivers', 'log', 'dispatch', 'recon', 'timers'] },
   status: { label: 'Asset status report', title: 'Asset Status Report', sec: ['summary', 'register', 'faults'] },
-  compliance: { label: 'Compliance report', title: 'Fleet Compliance Report', sec: ['verify', 'ct', 'docreg', 'timers'] },
+  compliance: { label: 'Compliance report', title: 'Fleet Compliance Report', sec: ['verify', 'ct', 'docreg', 'drivers', 'timers'] },
+  drivers: { label: 'Driver compliance report', title: 'Driver Compliance Report', sec: ['drivers'] },
+  maint: { label: 'Incidents, servicing and repairs report', title: 'Incidents, Servicing and Repairs Report', sec: ['log'] },
   docs: { label: 'Document register report', title: 'Asset Document Register', sec: ['docreg'] },
   expiries: { label: 'CT and expiries report', title: 'CT and Document Expiry Report', sec: ['ct', 'timers'] },
   dispatch: { label: 'Dispatch report', title: 'Dispatch Report', sec: ['dispatch'] },
@@ -629,6 +631,7 @@ function loadScript(src) {
 const XL = { navy: 'FF14213D', navy2: 'FF1F3157', gold: 'FFB8892B', goldSoft: 'FFF3E9D2', zebra: 'FFF5F7FB', line: 'FFD5DAE3', white: 'FFFFFFFF',
   bad: ['FFFDE4E4', 'FF9B1C1C'], warn: ['FFFFF4D6', 'FF7A5200'], ok: ['FFE2F4E6', 'FF1E6B34'], info: ['FFE3ECF9', 'FF1F4E8C'] };
 const XL_TABS = {
+  'Maintenance log': ['Incidents, services, repairs and recoveries', 'FFC0392B'], 'Asset history': ['Per asset totals, cost, downtime and next service', 'FFC0392B'], 'Driver compliance': ['Licence, medical and training status per driver', 'FF2E7D4F'],
   'Dashboard': ['Summary of the register, CT and site verification', XL.navy], 'Trucks': ['Trucks: full register', 'FF2B5FA8'], 'Light vehicles': ['Light vehicles: full register', 'FF2B5FA8'], 'Trailers': ['Trailers: full register', 'FF2B5FA8'],
   'Site verification': ['Verified, action needed, unrecorded and ghost records', 'FFB8892B'], 'CT register': ['Controle Technique, one line per asset', 'FFB8892B'], 'Document register': ['Originals and copies held, one line per document', 'FF2E7D4F'], 'Open faults': ['Faults still open on each asset', 'FFB3261E'],
   'Weekly schedule': ['Dispatches planned for the selected week, with recon flags', 'FF2E7D4F'], 'Pre-dispatch checks': ['Readiness of each planned dispatch', 'FF2E7D4F'], 'Check results': ['Every vehicle and document check result', 'FF2E7D4F'],
@@ -1413,7 +1416,7 @@ $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(
 const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
 window.addEventListener('online', () => { net(); scheduleSync(); }); window.addEventListener('offline', net); net();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
-const APP_VERSION = 'v51';
+const APP_VERSION = 'v52';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   const had = !!navigator.serviceWorker.controller; let shown = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -1427,7 +1430,7 @@ if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
 /* ---------- bridge for the fleet modules (fleet.js) ---------- */
 window.AR = {
   auth: () => auth, ensureToken, get SB_URL() { return SB_URL; }, get SB_KEY() { return SB_KEY; }, toast, esc, fmtDate, todayISO, daysTo, download,
-  assets: () => S.assets, go,
+  assets: () => S.assets, go, role: roleOf, assetLabel: idLabel,
   refreshReport: () => { if (current === 'report') renderReport(); if (current === 'docs') renderDocs(); },
 };
 

@@ -7,7 +7,7 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const CK = 'fleetOps.v1';
-  const EMPTY = { vehicles: [], drivers: [], dispatches: [], lines: [], coup: [], checks: [], dchecks: [], hand: [], training: [], docs: [], vdocs: [], tnotes: [], cash: [], exps: [], recon: [], at: null };
+  const EMPTY = { vehicles: [], drivers: [], dispatches: [], lines: [], coup: [], checks: [], dchecks: [], hand: [], training: [], docs: [], vdocs: [], events: [], tnotes: [], cash: [], exps: [], recon: [], at: null };
   let D = Object.assign({}, EMPTY);
   try { D = Object.assign({}, EMPTY, JSON.parse(localStorage.getItem(CK)) || {}); } catch (e) { /* ignore */ }
   const ensured = new Set();
@@ -59,7 +59,7 @@
       const all = dispatches.map(d => d.id);
       const inO = open.length ? 'in.(' + open.join(',') + ')' : null, inA = all.length ? 'in.(' + all.join(',') + ')' : null;
       const none = Promise.resolve([]);
-      const [lines, coup, checks, dchecks, hand, tnotes, cash, exps, recon, vdocs] = await Promise.all([
+      const [lines, coup, checks, dchecks, hand, tnotes, cash, exps, recon, vdocs, events] = await Promise.all([
         inA ? get('dispatch_lines?select=*&order=line_no&dispatch_id=' + inA) : none,
         inA ? get('dispatch_couplings?select=*&order=position&dispatch_id=' + inA) : none,
         inO ? get('dispatch_checks?select=*&dispatch_id=' + inO) : none,
@@ -69,8 +69,9 @@
         inA ? get('trip_cash?select=*&order=id&dispatch_id=' + inA) : none,
         inA ? get('trip_expenses?select=*&order=exp_date,id&dispatch_id=' + inA) : none,
         inA ? get('trip_recon?select=*&dispatch_id=' + inA) : none,
-        get('documents?select=id,title,doc_type,entity_type,entity_id,filename,mime,size_bytes,expiry_date,notes,uploaded_by,uploaded_at,storage_path&entity_type=eq.vehicle&order=uploaded_at.desc').catch(() => [])]);
-      D = { vehicles, drivers, dispatches, lines, coup, checks, dchecks, hand, training, docs, vdocs, tnotes, cash, exps, recon, at: new Date().toISOString() };
+        get('documents?select=id,title,doc_type,entity_type,entity_id,filename,mime,size_bytes,expiry_date,notes,uploaded_by,uploaded_at,storage_path&entity_type=eq.vehicle&order=uploaded_at.desc').catch(() => []),
+        get('asset_events?select=*&order=event_date.desc,id.desc&limit=2000').catch(() => [])]);
+      D = { vehicles, drivers, dispatches, lines, coup, checks, dchecks, hand, training, docs, vdocs, events, tnotes, cash, exps, recon, at: new Date().toISOString() };
       try { localStorage.setItem(CK, JSON.stringify(D)); } catch (e) { /* quota */ }
     } catch (e) { err = e.message || String(e); if (!quiet) toast(err.slice(0, 120)); }
     loading = false; paint(); AR.refreshReport();
@@ -139,7 +140,7 @@
     $$('[data-l]', el).forEach(i => { if (editing.lines[+i.dataset.l]) editing.lines[+i.dataset.l][i.dataset.k] = i.value; });
     editing.c = editing.c || {}; $$('[data-c]', el).forEach(i => editing.c[i.dataset.c] = i.checked);
   }
-  function paint() { captureForm(); if (!$('#view-trips').hidden) renderTrips(); if (!$('#view-timers').hidden) renderTimers(); }
+  function paint() { captureForm(); if (!$('#view-trips').hidden) renderTrips(); if (!$('#view-timers').hidden) renderTimers(); if ($('#view-log') && !$('#view-log').hidden) renderLog(); }
   const gate = () => {
     if (!AR.auth()) return '<div class="fc"><b>Sign in first.</b><p class="muted">Open the Data tab, Cloud sync, and sign in with an office account. Fleet trips and checks live in the cloud.</p></div>';
     if (err) return `<div class="fc warnbox"><b>Could not load fleet data.</b><p>${esc(err)}</p><button class="btn" id="retry">Try again</button></div>`;
@@ -437,6 +438,7 @@
         else if (t === 'Controle Technique') T.push(mk(Object.assign({}, base, { what: t, date: bestCt(v), fromReg: bestCt(v) !== (v.cof_expiry || ''), kind: 'veh', id: v.id, f: 'cof_expiry' })));
         else T.push(mk(Object.assign({}, base, { what: t, date: vdocExpiry(v.id, t), kind: 'vdoc', id: v.id, type: t })));
       });
+      const ns = nextService(v); if (ns) T.push(mk(Object.assign({}, base, { what: 'Next service' + (ns.next_due_km ? ` (${ns.next_due_km} km)` : ''), date: ns.next_due_date, kind: 'event', id: ns.id })));
       if (v.licence_expiry) T.push(mk(Object.assign({}, base, { what: 'Road licence / tax', date: v.licence_expiry, kind: 'veh', id: v.id, f: 'licence_expiry' })));
     });
     D.drivers.forEach(d => {
@@ -469,7 +471,7 @@
       ${ctBehind().length ? `<div class="banner"><span><b>${ctBehind().length}</b> CT date${ctBehind().length === 1 ? '' : 's'} in the register ${ctBehind().length === 1 ? 'is' : 'are'} newer than the fleet records.</span><button class="link" id="ctSync">Update fleet</button></div>` : ''}
       <input id="tq" type="search" placeholder="Search reg number or name" value="${esc(tQuery || '')}" autocomplete="off">
       <div class="chips">${['All', 'Due', 'Truck', 'Light vehicle', 'Trailer', 'Driver', 'Not set'].map(c => `<button class="chip ${f === c ? 'on' : ''}" data-f="${c}">${c === 'Due' ? 'Due or expired' : c}</button>`).join('')}</div>
-      <div class="row"><button class="btn" id="addTrn">Add training</button><button class="btn" id="addD">Add driver</button><button class="btn" id="vDocsT">Documents</button></div>
+      <div class="row"><button class="btn" id="addTrn">Add training</button><button class="btn" id="addD">Add driver</button><button class="btn" id="addDL">Add drivers (list)</button><button class="btn" id="vDocsT">Documents</button></div>
       <div class="agrp-wrap">${shown.map(g => { const open = tOpen.has(g.key), pct = g.dated ? Math.round(g.n.ok / g.dated * 100) : 0; return `<div class="agrp ${gcls(g.worst)}"><button class="ahead" data-g="${g.key}"><div class="at"><b>${esc(g.who)}</b><span class="muted">${esc(g.g)}${g.sub && g.sub !== g.g ? ' · ' + esc(g.sub) : ''}</span></div><div class="as"><span class="muted">${esc(gsum(g)) || 'no dates'}</span><div class="bar ${gcls(g.worst)}"><i style="width:${pct}%"></i></div></div><span class="chev">${open ? '▾' : '▸'}</span></button>
         ${open ? `<div class="abody">${g.items.map(t => { const idx = all.indexOf(t); return `<div class="trow"><div class="tl"><span>${esc(t.what)}</span><span class="tdt ${t.nodate ? '' : 't-' + t.cls}">${t.date ? esc(fmtDate(t.date)) + ' · ' : ''}${esc(t.txt)}${t.fromReg ? ' · from register' : ''}</span></div>${t.nodate ? '' : `<div class="bar ${t.cls}"><i style="width:${barPct(t)}%"></i></div>`}<button class="link" data-e="${idx}">${t.kind === 'trn' ? 'Update' : t.nodate ? (t.have ? 'Replace' : 'Upload') : 'Set date'}</button></div>`; }).join('')}
           <div class="row">${g.vid ? `<button class="btn" data-vdoc="${g.vid}">Files</button>` : ''}${g.did ? `<button class="btn" data-dedit="${g.did}">Edit driver</button>` : ''}</div></div>` : ''}</div>`; }).join('') || '<div class="muted">Nothing matches. Add vehicles from the register in Trips, or clear the filter.</div>'}</div>`;
@@ -480,12 +482,14 @@
     $$('[data-g]', el).forEach(b => b.onclick = () => { const k = b.dataset.g; if (tOpen.has(k)) tOpen.delete(k); else tOpen.add(k); renderTimers(); });
     if ($('#ctSync')) $('#ctSync').onclick = syncCt;
     $('#addD').onclick = () => driverModal(null, renderTimers);
+    $('#addDL').onclick = () => bulkDrivers();
     $('#addTrn').onclick = addTraining; $('#vDocsT').onclick = () => vehList('');
     $$('[data-e]', el).forEach(b => b.onclick = () => editTimer(all[+b.dataset.e]));
     $$('[data-vdoc]', el).forEach(b => b.onclick = () => vehDocs(+b.dataset.vdoc));
     $$('[data-dedit]', el).forEach(b => b.onclick = () => driverModal(drv(+b.dataset.dedit), renderTimers));
   }
   function editTimer(t) {
+    if (t.kind === 'event') { const e = evs().find(x => x.id === t.id); if (e) evModal(e); return; }
     if (t.kind === 'vdoc') return addVehDoc(veh(t.id), t.type, closeModal);
     if (t.kind === 'trn') {
       const tr = t.t;
@@ -744,6 +748,175 @@
     if (sc.has('recon')) add('Trip notes', rows.flatMap(x => (D.tnotes || []).filter(n => n.dispatch_id === x.d.id).map(n => ({ 'Trip ref': x.d.ref, 'When': n.created_at, 'By': n.created_by, 'Note': n.note }))), [16, 20, 16, 70]);
     if (sc.has('timers')) add('Timers', timerItems().map(t => ({ 'Type': t.g, 'Subject': t.who, 'Item': t.what, 'Expiry date': t.date ? fmtDate(t.date) : '', 'Days left': t.d === null ? '' : t.d, 'Status': t.k === 'expired' ? 'EXPIRED' : t.k === 'soon' ? 'Due within 30 days' : t.k === 'ok' ? 'Valid' : 'No date set' })), [12, 30, 36, 14, 10, 20]);
   }
+
+  /* ---------- LOG: incidents, servicing, repairs and recoveries per asset ---------- */
+  const KINDS = ['Incident', 'Service', 'Repair', 'Recovery'];
+  const KCLS = { Incident: 'bad', Service: 'info', Repair: 'warn', Recovery: 'mute' };
+  const lui = { kind: 'All', st: 'All', q: '' };
+  const role = () => (AR.role ? AR.role() : '');
+  const canLog = () => ['admin', 'office'].includes(role());
+  const evs = () => D.events || [];
+  const dayDiff = (a, b) => Math.max(0, Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 864e5));
+  const evDays = e => dayDiff(e.event_date, e.status === 'Done' ? (e.closed_date || e.event_date) : todayISO());
+  const evMatches = (e, v) => normReg(e.reg) && normReg(e.reg) === normReg(v.reg);
+  function nextService(v) {
+    const l = evs().filter(e => e.kind === 'Service' && e.next_due_date && evMatches(e, v)).sort((a, b) => (b.event_date + b.id).localeCompare(a.event_date + a.id));
+    return l[0] || null;
+  }
+  const assetNext = a => evs().filter(e => e.kind === 'Service' && e.next_due_date && e.asset_id === a.id).sort((x, y) => (y.event_date + y.id).localeCompare(x.event_date + x.id))[0] || null;
+  function logStats() {
+    const t = todayISO(), from = addDays(t, -30), E = evs(), recent = E.filter(e => e.event_date >= from);
+    const lost = E.filter(e => ['Repair', 'Recovery'].includes(e.kind) && (e.event_date >= from || e.status !== 'Done'));
+    return { open: E.filter(e => e.status !== 'Done').length, inc: recent.filter(e => e.kind === 'Incident').length, cost: recent.reduce((n, e) => n + (+e.cost || 0), 0), down: lost.reduce((n, e) => n + evDays(e), 0), total: E.length };
+  }
+  const evStatusCls = e => e.status === 'Done' ? 'ok' : e.status === 'In progress' ? 'warn' : 'bad';
+  function renderLog() {
+    const el = $('#view-log'); if (!el) return;
+    const s = logStats(), q = lui.q.trim().toLowerCase(), r = role();
+    const list = evs().filter(e => (lui.kind === 'All' || e.kind === lui.kind) && (lui.st === 'All' || (lui.st === 'Open' ? e.status !== 'Done' : e.status === 'Done')) && (!q || [e.asset_label, e.reg, e.title, e.details, e.supplier, e.driver, e.location].some(x => String(x || '').toLowerCase().includes(q))));
+    const addKinds = canLog() ? KINDS : r === 'dispatcher' ? ['Incident'] : [];
+    el.innerHTML = `<div class="sheet-head"><h2>Incidents, servicing and repairs</h2><span class="muted">${loading ? 'Loading...' : ''}</span></div>
+      ${err ? `<div class="banner t-bad">${esc(err)}</div>` : ''}
+      <div class="tiles dash"><div class="tile ${s.open ? 'warnt' : ''}"><b>${s.open}</b><span>Open items</span></div><div class="tile"><b>${s.inc}</b><span>Incidents, 30 days</span></div><div class="tile"><b>${money(s.cost)}</b><span>Cost, 30 days</span></div><div class="tile"><b>${s.down}</b><span>Repair downtime days, 30 d</span></div></div>
+      <div class="row">${addKinds.map(k => `<button class="btn ${k === 'Incident' ? 'primary' : ''}" data-evnew="${k}">+ ${k}</button>`).join('')}<button class="btn" id="evRef">Refresh</button></div>
+      <div class="toolbar"><input id="evq" type="search" placeholder="Search asset, plate, title, supplier" value="${esc(lui.q)}" autocomplete="off"></div>
+      <div class="chips">${['All', ...KINDS].map(k => `<button class="chip ${lui.kind === k ? 'on' : ''}" data-evk="${k}">${k}</button>`).join('')}${[['All', 'Any status'], ['Open', 'Open'], ['Done', 'Done']].map(([v, l]) => `<button class="chip ${lui.st === v ? 'on' : ''}" data-evs="${v}">${l}</button>`).join('')}</div>
+      <div class="docs-list">${list.length ? list.map(e => {
+        const ns = e.kind === 'Service' && e.next_due_date ? timerCls(e.next_due_date) : null;
+        return `<button class="evc k-${KCLS[e.kind]}" data-ev="${e.id}"><span class="evh"><span class="pill ${KCLS[e.kind]}">${e.kind}</span><b>${esc(e.asset_label || e.reg)}</b><span class="muted">${esc(fmtDate(e.event_date))}</span></span>
+          <span class="evt">${esc(e.title)}</span>${e.details ? `<span class="muted evd">${esc(e.details)}</span>` : ''}
+          <span class="badges">${chip(e.status + (e.status === 'Done' ? '' : ' · ' + evDays(e) + ' d'), evStatusCls(e))}${e.severity ? chip(e.severity, e.severity === 'Minor' ? 'mute' : 'bad') : ''}${e.injuries ? chip('Injuries', 'bad') : ''}${e.authority ? chip('Authorities', 'warn') : ''}${+e.cost ? chip(money(e.cost), 'mute') : ''}${ns ? chip('Next ' + fmtDate(e.next_due_date) + ' · ' + ns.txt, ns.cls) : ''}</span></button>`;
+      }).join('') : `<div class="empty">${evs().length ? 'No entries match.' : 'Nothing logged yet. Tap + Incident, + Service, + Repair or + Recovery.'}</div>`}</div>`;
+    const qi = $('#evq'); qi.oninput = () => { lui.q = qi.value; const pos = qi.selectionStart; renderLog(); const n = $('#evq'); n.focus(); n.setSelectionRange(pos, pos); };
+    $$('[data-evk]', el).forEach(b => b.onclick = () => { lui.kind = b.dataset.evk; renderLog(); });
+    $$('[data-evs]', el).forEach(b => b.onclick = () => { lui.st = b.dataset.evs; renderLog(); });
+    $$('[data-evnew]', el).forEach(b => b.onclick = () => evModal(null, b.dataset.evnew));
+    $$('[data-ev]', el).forEach(b => b.onclick = () => evModal(evs().find(x => x.id === +b.dataset.ev)));
+    $('#evRef').onclick = () => loadAll();
+  }
+  function evModal(e, kind0) {
+    const ex = !!e, isNew = !ex, rw = canLog(), lockKind = !rw;
+    const ro = ex && !rw, canSave = !ro && (rw || (isNew && role() === 'dispatcher'));
+    const f = e || { kind: kind0 || 'Incident', asset_id: '', event_date: todayISO(), title: '', details: '', status: 'Open', severity: '', injuries: false, authority: false, location: '', driver: '', supplier: '', odometer: '', cost: '', action: '', next_due_date: '', next_due_km: '' };
+    const assets = AR.assets().slice().sort((a, b) => AR.assetLabel(a).localeCompare(AR.assetLabel(b), undefined, { numeric: true }));
+    const lab = a => AR.assetLabel(a) + (a.plate ? ' · ' + a.plate : '');
+    const sel = (id, opts, cur) => `<select id="${id}" ${ro || (lockKind && id === 'ek') ? 'disabled' : ''}>${opts.map(o => `<option ${o === cur ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+    const inp = (id, type, v, extra) => `<input id="${id}" type="${type}" ${extra || ''} value="${esc(v ?? '')}" ${ro ? 'disabled' : ''}>`;
+    openModal(`<h3>${ex ? 'Log entry' : 'New log entry'}</h3>
+      <div class="grid tf">
+        <label>Type${sel('ek', KINDS, f.kind)}</label>
+        <label>Date${inp('ed', 'date', f.event_date)}</label>
+        <label class="w2">Asset<select id="ea" ${ro ? 'disabled' : ''}><option value="">Select asset...</option>${assets.map(a => `<option value="${esc(a.id)}" ${a.id === f.asset_id ? 'selected' : ''}>${esc(lab(a))}</option>`).join('')}</select></label>
+        <label class="wall">What happened or what was done${inp('et', 'text', f.title, 'placeholder="e.g. Rear tyre burst on Kasenga road"')}</label>
+        <label>Status${sel('es', ['Open', 'In progress', 'Done'], f.status)}</label>
+        <label data-for="Incident">Severity${sel('esv', ['', 'Minor', 'Major', 'Critical'], f.severity)}</label>
+        <label data-for="Incident Recovery">Location${inp('el', 'text', f.location)}</label>
+        <label data-for="Incident">Driver${inp('edr', 'text', f.driver)}</label>
+        <label data-for="Service Repair Recovery">Supplier, mechanic or recovered by${inp('esu', 'text', f.supplier)}</label>
+        <label data-for="Service Repair">Odometer or hours${inp('eo', 'number', f.odometer, 'step="any" inputmode="decimal"')}</label>
+        <label>Cost${inp('ec', 'number', f.cost, 'step="any" inputmode="decimal"')}</label>
+        <label data-for="Service">Next service date${inp('en', 'date', f.next_due_date)}</label>
+        <label data-for="Service">Next service at (km or hours)${inp('enk', 'number', f.next_due_km, 'step="any" inputmode="decimal"')}</label>
+        <label class="check" data-for="Incident"><input id="ei" type="checkbox" ${f.injuries ? 'checked' : ''} ${ro ? 'disabled' : ''}> Injuries</label>
+        <label class="check" data-for="Incident"><input id="eau" type="checkbox" ${f.authority ? 'checked' : ''} ${ro ? 'disabled' : ''}> Police or authorities involved</label>
+        <label class="wall">Details<textarea id="edt" rows="2" ${ro ? 'disabled' : ''}>${esc(f.details)}</textarea></label>
+        <label class="wall" data-for="Incident Repair">Cause and corrective or preventive action<textarea id="eac" rows="2" ${ro ? 'disabled' : ''}>${esc(f.action)}</textarea></label>
+      </div>
+      <div class="row">${canSave ? '<button class="btn primary" id="evok">Save</button>' : ''}${ex && rw && f.status !== 'Done' ? '<button class="btn" id="evdone">Mark done</button>' : ''}${ex && rw ? '<button class="btn danger" id="evdel">Delete</button>' : ''}<button class="btn" id="evno">${ro ? 'Close' : 'Cancel'}</button></div>`);
+    const applyKind = () => { const k = $('#ek').value; $$('[data-for]', modal()).forEach(x => { x.hidden = !x.dataset.for.split(' ').includes(k); }); };
+    $('#ek').onchange = applyKind; applyKind();
+    $('#evno').onclick = closeModal;
+    const save = done => {
+      const a = assets.find(x => x.id === $('#ea').value), title = $('#et').value.trim(), kind = $('#ek').value;
+      if (!a) return toast('Choose the asset'); if (!title) return toast('Describe what happened or was done'); if (!$('#ed').value) return toast('Enter the date');
+      let status = done ? 'Done' : $('#es').value;
+      const num = id => { const v = $('#' + id).value; return v === '' ? null : +v; };
+      const payload = { kind, asset_id: a.id, reg: a.plate || a.gcfNo || a.internalNo || '', asset_label: lab(a), event_date: $('#ed').value, title, details: $('#edt').value.trim(), status,
+        severity: kind === 'Incident' ? $('#esv').value : '', injuries: kind === 'Incident' && $('#ei').checked, authority: kind === 'Incident' && $('#eau').checked,
+        location: ['Incident', 'Recovery'].includes(kind) ? $('#el').value.trim() : '', driver: kind === 'Incident' ? $('#edr').value.trim() : '', supplier: kind === 'Incident' ? '' : $('#esu').value.trim(),
+        odometer: ['Service', 'Repair'].includes(kind) ? num('eo') : null, cost: Math.max(0, num('ec') || 0), action: ['Incident', 'Repair'].includes(kind) ? $('#eac').value.trim() : '',
+        closed_date: status === 'Done' ? ((e && e.closed_date) || todayISO()) : null, next_due_date: kind === 'Service' ? ($('#en').value || null) : null, next_due_km: kind === 'Service' ? num('enk') : null };
+      act(async () => { if (ex) await api('PATCH', 'asset_events?id=eq.' + e.id, payload); else await api('POST', 'asset_events', payload); closeModal(); await loadAll(true); }, 'Saved');
+    };
+    if ($('#evok')) $('#evok').onclick = () => save(false);
+    if ($('#evdone')) $('#evdone').onclick = () => save(true);
+    if ($('#evdel')) $('#evdel').onclick = () => { if (!confirm('Delete this log entry? This cannot be undone.')) return; act(async () => { await api('DELETE', 'asset_events?id=eq.' + e.id); closeModal(); await loadAll(true); }, 'Deleted'); };
+  }
+  function perAsset() {
+    const m = new Map();
+    evs().forEach(e => { const r = m.get(e.asset_id) || { label: e.asset_label || e.reg, inc: 0, svc: 0, rep: 0, rec: 0, open: 0, cost: 0, down: 0, last: '', next: null }; if (e.kind === 'Incident') r.inc++; else if (e.kind === 'Service') { r.svc++; if (!r.last || e.event_date > r.last) r.last = e.event_date; } else if (e.kind === 'Repair') r.rep++; else r.rec++; if (e.status !== 'Done') r.open++; r.cost += +e.cost || 0; if (['Repair', 'Recovery'].includes(e.kind)) r.down += evDays(e); m.set(e.asset_id, r); });
+    AR.assets().forEach(a => { const r = m.get(a.id); if (r) { const n = assetNext(a); r.next = n ? n.next_due_date : null; } });
+    return [...m.values()].sort((a, b) => b.open - a.open || b.cost - a.cost);
+  }
+  function logReportHTML() {
+    const E = evs(), s = logStats();
+    if (!E.length) return '<h4>Incidents, servicing and repairs</h4><p class="muted">No entries logged yet.</p>';
+    const pa = perAsset();
+    return `<h4>Incidents, servicing and repairs</h4>
+      <div class="sumgrid"><div><b>${s.open}</b><span>Open items</span></div><div><b>${s.inc}</b><span>Incidents, 30 days</span></div><div><b>${E.filter(e => e.kind === 'Service').length}</b><span>Services logged</span></div><div><b>${money(s.cost)}</b><span>Cost, 30 days</span></div><div><b>${s.down}</b><span>Repair downtime days</span></div></div>
+      <h5>Per asset</h5><table><thead><tr><th>Asset</th><th>Incidents</th><th>Services</th><th>Repairs</th><th>Open</th><th>Cost</th><th>Downtime d</th><th>Last service</th><th>Next service</th></tr></thead><tbody>
+      ${pa.map(r => `<tr><td>${esc(r.label)}</td><td>${r.inc}</td><td>${r.svc}</td><td>${r.rep + r.rec}</td><td>${r.open ? `<b class="t-bad">${r.open}</b>` : 0}</td><td>${money(r.cost)}</td><td>${r.down}</td><td>${r.last ? esc(fmtDate(r.last)) : ''}</td><td>${r.next ? esc(fmtDate(r.next)) : ''}</td></tr>`).join('')}</tbody></table>
+      <h5>Entries</h5><table><thead><tr><th>Date</th><th>Type</th><th>Asset</th><th>Entry</th><th>Status</th><th>Severity</th><th>Supplier</th><th>Cost</th><th>Days</th></tr></thead><tbody>
+      ${E.slice(0, 300).map(e => `<tr><td>${esc(fmtDate(e.event_date))}</td><td>${e.kind}</td><td>${esc(e.asset_label || e.reg)}</td><td>${esc(e.title)}${e.action ? `<br><span class="muted">Action: ${esc(e.action)}</span>` : ''}</td><td><span class="t-${evStatusCls(e)}">${e.status}</span></td><td>${esc(e.severity)}</td><td>${esc(e.supplier)}</td><td>${+e.cost ? money(e.cost) : ''}</td><td>${evDays(e)}</td></tr>`).join('')}</tbody></table>`;
+  }
+  function logText() {
+    const E = evs(), s = logStats(), op = E.filter(e => e.status !== 'Done');
+    const L = ['', `*Incidents, servicing and repairs:* Open ${s.open} | Incidents 30 d ${s.inc} | Cost 30 d ${money(s.cost)} | Repair downtime ${s.down} d`];
+    op.slice(0, 20).forEach(e => L.push(`- ${e.asset_label || e.reg}: ${e.kind} - ${e.title} (${e.status}, ${evDays(e)} d)`));
+    return L.join('\n');
+  }
+  function logSheets(wb) {
+    const E = evs(), put = (name, rows, w) => { const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{ Note: 'Nothing logged yet' }]); ws['!cols'] = w.map(x => ({ wch: x })); XLSX.utils.book_append_sheet(wb, ws, name); };
+    put('Maintenance log', E.map(e => ({ 'Date': fmtDate(e.event_date), 'Type': e.kind, 'Asset': e.asset_label || e.reg, 'Plate': e.reg, 'Entry': e.title, 'Details': e.details, 'Status': e.status, 'Severity': e.severity, 'Injuries': e.injuries ? 'Yes' : 'No', 'Authorities involved': e.authority ? 'Yes' : 'No', 'Location': e.location, 'Driver': e.driver, 'Supplier': e.supplier, 'Odometer': e.odometer ?? '', 'Cost': +e.cost || 0, 'Days open or downtime': evDays(e), 'Closed': e.closed_date ? fmtDate(e.closed_date) : '', 'Corrective action': e.action, 'Next service date': e.next_due_date ? fmtDate(e.next_due_date) : '', 'Next service km': e.next_due_km ?? '' })), [12, 10, 26, 14, 36, 36, 12, 10, 9, 12, 18, 16, 18, 10, 11, 12, 12, 36, 14, 12]);
+    put('Asset history', perAsset().map(r => ({ 'Asset': r.label, 'Incidents': r.inc, 'Services': r.svc, 'Repairs': r.rep, 'Recoveries': r.rec, 'Open items': r.open, 'Total cost': r.cost, 'Downtime days': r.down, 'Last service': r.last ? fmtDate(r.last) : '', 'Next service': r.next ? fmtDate(r.next) : '' })), [28, 10, 10, 10, 11, 11, 12, 13, 13, 13]);
+  }
+
+  /* ---------- DRIVER COMPLIANCE ---------- */
+  function driverRows() {
+    return D.drivers.map(d => {
+      const items = [['Driving licence', d.licence_expiry], ['Medical fitness', d.medical_expiry]].map(([w, date]) => Object.assign({ what: w, date }, timerCls(date)));
+      D.training.filter(t => t.driver_id === d.id).forEach(t => items.push(Object.assign({ what: 'Training: ' + t.title, date: t.next_due_date }, timerCls(t.next_due_date))));
+      const bad = items.filter(i => i.k === 'expired'), none = items.filter(i => i.k === 'none'), soon = items.filter(i => i.k === 'soon');
+      const status = bad.length ? 'Non-compliant' : none.length ? 'Unverified' : soon.length ? 'Due soon' : 'Compliant';
+      const why = [...bad.map(i => `${i.what} expired ${fmtDate(i.date)}`), ...none.map(i => `${i.what} no date`), ...soon.map(i => `${i.what} due ${fmtDate(i.date)}`)];
+      return { d, items, status, why, cls: status === 'Compliant' ? 'ok' : status === 'Due soon' ? 'warn' : 'bad' };
+    }).sort((a, b) => ['Non-compliant', 'Unverified', 'Due soon', 'Compliant'].indexOf(a.status) - ['Non-compliant', 'Unverified', 'Due soon', 'Compliant'].indexOf(b.status) || a.d.name.localeCompare(b.d.name));
+  }
+  function driversHTML() {
+    const R = driverRows(), n = k => R.filter(r => r.status === k).length;
+    if (!R.length) return '<h4>Driver compliance</h4><p class="muted">No drivers entered yet. In Timers, tap Add drivers (list).</p>';
+    return `<h4>Driver compliance</h4>
+      <div class="sumgrid"><div><b>${R.length}</b><span>Drivers</span></div><div><b>${n('Compliant')}</b><span>Compliant</span></div><div><b>${n('Due soon')}</b><span>Due within 30 days</span></div><div><b>${n('Non-compliant')}</b><span>Non-compliant</span></div><div><b>${n('Unverified')}</b><span>Dates missing</span></div></div>
+      <table><thead><tr><th>Driver</th><th>Phone</th><th>Licence no / class</th><th>Licence expiry</th><th>Medical expiry</th><th>Status</th><th>Reasons</th></tr></thead><tbody>
+      ${R.map(({ d, status, why, cls }) => `<tr><td>${esc(d.name)}</td><td>${esc(d.phone || '')}</td><td>${esc([d.licence_no, d.licence_class].filter(Boolean).join(' / '))}</td><td>${d.licence_expiry ? esc(fmtDate(d.licence_expiry)) : ''}</td><td>${d.medical_expiry ? esc(fmtDate(d.medical_expiry)) : ''}</td><td><b class="t-${cls}">${status}</b></td><td>${esc(why.join('; '))}</td></tr>`).join('')}</tbody></table>`;
+  }
+  function driversText() {
+    const R = driverRows(), bad = R.filter(r => r.status !== 'Compliant');
+    const L = ['', `*Driver compliance:* ${R.length} drivers | Compliant ${R.length - bad.length} | Attention ${bad.length}`];
+    bad.forEach(r => L.push(`- ${r.d.name}${r.d.phone ? ' ' + r.d.phone : ''}: ${r.status} - ${r.why.join('; ')}`));
+    return L.join('\n');
+  }
+  function driversSheets(wb) {
+    const R = driverRows(), ws = XLSX.utils.json_to_sheet(R.length ? R.map(({ d, status, why }) => ({ 'Driver': d.name, 'Phone': d.phone || '', 'Licence no': d.licence_no || '', 'Licence class': d.licence_class || '', 'Licence expiry': d.licence_expiry ? fmtDate(d.licence_expiry) : '', 'Medical expiry': d.medical_expiry ? fmtDate(d.medical_expiry) : '', 'Status': status, 'Reasons': why.join('; ') })) : [{ Note: 'No drivers entered' }]);
+    ws['!cols'] = [22, 14, 14, 10, 14, 14, 15, 60].map(x => ({ wch: x })); XLSX.utils.book_append_sheet(wb, ws, 'Driver compliance');
+  }
+  function bulkDrivers() {
+    openModal(`<h3>Add drivers (list)</h3><p class="muted">One driver per line: name, phone, licence expiry, medical expiry. Dates as 2027-03-31 or 31/03/2027. Only the name is required.</p>
+      <textarea id="bdl" rows="9" placeholder="Jean Kabila, 0970000000, 31/03/2027, 15/06/2027"></textarea>
+      <div class="row"><button class="btn primary" id="bdok">Add drivers</button><button class="btn" id="bdno">Cancel</button></div>`);
+    $('#bdno').onclick = closeModal;
+    const dt = x => { x = String(x || '').trim(); if (!x) return ''; let m = x.match(/^(\d{4})-(\d{2})-(\d{2})$/); if (m) return x; m = x.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : ''; };
+    $('#bdok').onclick = () => {
+      const lines = $('#bdl').value.split('\n').map(l => l.trim()).filter(Boolean); if (!lines.length) return toast('Paste at least one driver');
+      act(async () => {
+        let n = 0, skip = 0; const have = new Set(D.drivers.map(d => d.name.toLowerCase()));
+        for (const l of lines) { const [name, phone, lic, med] = l.split(',').map(x => x.trim()); if (!name || have.has(name.toLowerCase())) { skip++; continue; } have.add(name.toLowerCase()); await rpc('save_driver', { p: { id: null, name, phone: phone || '', licence_expiry: dt(lic), medical_expiry: dt(med) } }); n++; }
+        closeModal(); await loadAll(true); toast(`${n} driver${n === 1 ? '' : 's'} added${skip ? `, ${skip} skipped (blank or already there)` : ''}`);
+      });
+    };
+  }
+  AR.bulkDrivers = bulkDrivers;
+
   const vehOfAsset = a => D.vehicles.find(v => [a.plate, a.gcfNo, a.internalNo].some(x => normReg(x) && normReg(x) === normReg(v.reg)));
   AR.docDate = (a, type) => {
     const v = vehOfAsset(a);
@@ -756,11 +929,16 @@
     if (!v) return toast('This asset is not in the fleet yet. In Timers, tap Add vehicles from register.');
     tQuery = ''; tFilter = 'All'; tOpen.add('v' + v.id); AR.go('timers');
   };
-  AR.extra = { html: extraHTML, text: extraText, sheets: extraSheets };
+  const splice = (out, add) => { if (!add) return out; const i = out.lastIndexOf('<div class="foot">'); return i < 0 ? out + add : out.slice(0, i) + add + out.slice(i); };
+  AR.extra = {
+    html: sc => { sc = sc || new Set(); return splice(extraHTML(sc), (sc.has('drivers') ? driversHTML() : '') + (sc.has('log') ? logReportHTML() : '')); },
+    text: sc => { sc = sc || new Set(); return extraText(sc) + (sc.has('drivers') ? '\n' + driversText() : '') + (sc.has('log') ? '\n' + logText() : ''); },
+    sheets: (wb, sc) => { extraSheets(wb, sc); sc = sc || new Set(); if (sc.has('drivers')) driversSheets(wb); if (sc.has('log')) logSheets(wb); }
+  };
 
   /* ---------- wiring ---------- */
   AR.onView = view => {
-    if (view === 'trips' || view === 'timers' || view === 'docs') { if (view !== 'docs') paint(); if (AR.auth() && (!D.at || Date.now() - Date.parse(D.at) > 60000) && navigator.onLine) loadAll(true); }
+    if (view === 'trips' || view === 'timers' || view === 'docs' || view === 'log') { if (view !== 'docs') { if (view === 'log' && typeof renderLog === 'function') renderLog(); else paint(); } if (AR.auth() && (!D.at || Date.now() - Date.parse(D.at) > 60000) && navigator.onLine) loadAll(true); }
   };
   AR.onAuth = () => { if (AR.auth()) loadAll(true); else { D = Object.assign({}, EMPTY); try { localStorage.removeItem(CK); } catch (e) { /* ignore */ } openId = null; editing = null; paint(); } };
   window.addEventListener('online', () => { if (AR.auth() && ($('#view-trips').hidden === false || $('#view-timers').hidden === false)) loadAll(true); });
