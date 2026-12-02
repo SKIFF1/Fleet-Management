@@ -378,3 +378,36 @@ button, .btn, .chip, [data-go] { cursor: pointer; }
   .list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .days { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+/* register table view (tablet and PC) */
+.vswitch { display: none; }
+@media (min-width: 720px) {
+  .vswitch { display: inline-flex; margin-left: 10px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; vertical-align: middle; }
+  .vswitch button { background: var(--paper); border: 0; padding: 4px 12px; font-size: 12px; font-weight: 600; color: var(--mute); }
+  .vswitch button.on { background: var(--navy); color: #fff; }
+  .list.tview { display: block; }
+  .tblwrap { overflow-x: auto; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; }
+  .atbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .atbl th { position: sticky; top: 0; background: var(--navy); color: #fff; text-align: left; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; padding: 7px 8px; white-space: nowrap; }
+  .atbl td { padding: 5px 8px; border-top: 1px solid var(--line); vertical-align: middle; white-space: nowrap; }
+  .atbl tbody tr { cursor: pointer; box-shadow: inset 4px 0 0 var(--navy); }
+  .atbl tbody tr:nth-child(even) { background: #f6f8fb; }
+  .atbl tbody tr:hover { background: #eaf0f8; }
+  .atbl tr.s-warn { box-shadow: inset 4px 0 0 var(--warn); } .atbl tr.s-bad { box-shadow: inset 4px 0 0 var(--bad); } .atbl tr.s-ok { box-shadow: inset 4px 0 0 var(--ok); } .atbl tr.s-info { box-shadow: inset 4px 0 0 var(--info); } .atbl tr.s-mute { box-shadow: inset 4px 0 0 #98a1b3; }
+  .atbl .c-pick { width: 30px; padding-left: 12px; } .atbl .c-id b { font-family: var(--serif); color: var(--navy); font-size: 13.5px; }
+  .atbl .c-desc { max-width: 190px; overflow: hidden; text-overflow: ellipsis; color: var(--mute); }
+  .atbl .c-q { text-align: right; } .atbl .c-q .qbtn { padding: 2px 8px; font-size: 11px; min-height: 0; margin-left: 4px; }
+  .atbl .pill { font-size: 10.5px; }
+}
+@media (min-width: 720px) {
+  .atbl td .qbtn { padding: 1px 8px; font-size: 11px; min-height: 22px; height: 22px; line-height: 1; margin-left: 4px; }
+  .atbl td { padding: 4px 7px; }
+  .atbl .c-desc { max-width: 150px; }
+  .atbl td .pill { max-width: 150px; overflow: hidden; text-overflow: ellipsis; display: inline-block; vertical-align: middle; }
+  .atbl th { padding: 6px 7px; }
+}
+@media (min-width: 720px) {
+  .atbl td .qbtn { min-height: 22px !important; height: 22px; padding: 1px 9px !important; font-size: 11px !important; }
+  .atbl td .pill { max-width: 130px; }
+  .atbl .c-desc { max-width: 120px; }
+}

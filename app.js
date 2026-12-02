@@ -144,7 +144,8 @@ $$('.tabs button').forEach(b => b.addEventListener('click', () => {
 }));
 
 /* ---------- register ---------- */
-const ui = { cat: 'All', status: 'All', q: '', site: 'All', dept: 'All', notes: 'All', faultsOnly: false, audit: 'All' };
+const wide = window.matchMedia('(min-width: 720px)');
+const ui = { view: (() => { try { return localStorage.getItem('assetRegister.view') || (window.innerWidth >= 1000 ? 'table' : 'cards'); } catch (e) { return 'cards'; } })(), cat: 'All', status: 'All', q: '', site: 'All', dept: 'All', notes: 'All', faultsOnly: false, audit: 'All' };
 function filtered() {
   const q = ui.q.trim().toLowerCase();
   return S.assets.filter(a => {
@@ -205,8 +206,33 @@ function renderRegister() {
   const list = filtered();
   $('#countLine').textContent = `${list.length} shown · ${S.sel.length} selected for report`;
   $('#bulk').hidden = !S.sel.length;
-  $('#list').innerHTML = list.length ? list.map(cardHTML).join('') : `<div class="empty">No assets match. Tap Add asset to register one.</div>`;
+  const tbl = wide.matches && ui.view === 'table';
+  $$('#vSwitch button').forEach(b => b.classList.toggle('on', b.dataset.v === (tbl ? 'table' : 'cards')));
+  $('#list').className = tbl ? 'list tview' : 'list';
+  $('#list').innerHTML = !list.length ? `<div class="empty">No assets match. Tap Add asset to register one.</div>` : tbl ? tableHTML(list) : list.map(cardHTML).join('');
 }
+function tableHTML(list) {
+  const rows = list.map(a => {
+    const au = auditOf(a), f = faultsOf(a).length, ct = ctState(a), cls = STATUS_CLASS[a.status] || 'mute';
+    const issues = au.k === 'ghost' ? (a.unaccReason || '') : au.issues.join(', ');
+    return `<tr class="s-${cls}" data-edit="${a.id}">
+      <td class="c-pick"><input type="checkbox" data-pick="${a.id}" ${S.sel.includes(a.id) ? 'checked' : ''} aria-label="Include ${esc(idLabel(a))} in report"></td>
+      <td class="c-id"><b>${esc(idLabel(a))}</b></td>
+      <td>${a.plate ? `<span class="plate">${esc(a.plate)}</span>` : ''}</td>
+      <td>${esc(a.cat)}</td>
+      <td class="c-desc" title="${esc(a.description || '')}">${esc(a.description || '')}</td>
+      <td>${esc([a.site, a.dept].filter(Boolean).join(' / '))}</td>
+      <td><span class="pill ${cls}">${esc(a.status)}</span></td>
+      <td><span class="pill ${ct.cls}">${esc(ct.txt.replace('CT ', ''))}</span></td>
+      <td>${f ? `<span class="pill bad">${f}</span>` : '<span class="muted">0</span>'}${dupIds.has(a.id) ? ' <span class="pill bad">DUP</span>' : ''}</td>
+      <td><span class="pill ${AUDIT[au.k].cls}" title="${esc(issues)}">${esc(AUDIT[au.k].label)}</span></td>
+      <td class="c-q"><button class="qbtn ${a.sighted || a.unrecorded ? 'on' : ''}" data-q="sighted" data-id="${a.id}" ${a.unrecorded ? 'disabled' : ''}>${a.sighted || a.unrecorded ? '&#10003;' : ''} Sighted</button><button class="qbtn ${a.sticker ? 'on' : ''}" data-q="sticker" data-id="${a.id}">${a.sticker ? '&#10003;' : ''} Sticker</button></td>
+    </tr>`;
+  }).join('');
+  return `<div class="tblwrap"><table class="atbl"><thead><tr><th></th><th>Asset</th><th>Plate</th><th>Type</th><th>Description</th><th>Site / dept</th><th>Status</th><th>CT</th><th>Faults</th><th>Site check</th><th>Quick</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+$('#vSwitch').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (!b) return; ui.view = b.dataset.v; try { localStorage.setItem('assetRegister.view', ui.view); } catch (x) {} renderRegister(); });
+(wide.addEventListener ? wide.addEventListener('change', () => renderRegister()) : 0);
 function cardHTML(a) {
   const au = auditOf(a);
   const f = faultsOf(a).length, ct = ctState(a), cls = STATUS_CLASS[a.status] || 'mute';
@@ -1282,7 +1308,7 @@ $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(
 const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
 window.addEventListener('online', () => { net(); scheduleSync(); }); window.addEventListener('offline', net); net();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
-const APP_VERSION = 'v41';
+const APP_VERSION = 'v42';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   const had = !!navigator.serviceWorker.controller; let shown = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
