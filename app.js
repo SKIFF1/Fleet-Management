@@ -98,6 +98,7 @@ S.tomb = S.tomb || [];
 if (!load()) save();
 
 const faultsOf = a => Object.entries(a.checks || {}).filter(([, v]) => v.s === 'fault').map(([k, v]) => ({ item: k, note: v.n || '' }));
+const quickLine = a => { const f = faultsOf(a), n = (a.notes || '').trim().replace(/\s*\n\s*/g, ' '); const iss = [...f.map(x => x.item + (x.note ? ' (' + x.note + ')' : '')), n ? 'Note: ' + n : ''].filter(Boolean); return { id: [a.gcfNo, a.internalNo].filter(Boolean).join(' / ') || '-', plate: a.plate || '-', status: a.status, iss: iss.join('; ') }; };
 function ctState(a) {
   const d = daysTo(a.ctExpiry);
   if (d === null) return { k: 'none', cls: 'bad', txt: 'No CT on file', d };
@@ -583,6 +584,7 @@ const RTYPES = {
   full: { label: 'Full report', title: 'Fleet Asset Register Report', sec: ['summary', 'verify', 'register', 'ct', 'docreg', 'faults', 'drivers', 'log', 'dispatch', 'recon', 'timers'] },
   status: { label: 'Asset status report', title: 'Asset Status Report', sec: ['summary', 'register', 'faults'] },
   compliance: { label: 'Compliance report', title: 'Fleet Compliance Report', sec: ['verify', 'ct', 'docreg', 'drivers', 'timers'] },
+  quick: { label: 'Quick status list (WhatsApp)', title: 'Asset Status List', sec: ['quick'] },
   drivers: { label: 'Driver compliance report', title: 'Driver Compliance Report', sec: ['drivers'] },
   maint: { label: 'Incidents, servicing and repairs report', title: 'Incidents, Servicing and Repairs Report', sec: ['log'] },
   docs: { label: 'Document register report', title: 'Asset Document Register', sec: ['docreg'] },
@@ -866,6 +868,7 @@ function reportHTML() {
   ` : ''}
   ${sc.has('ct') ? ctRegisterHTML(list) : ''}
   ${sc.has('docreg') ? docRegHTML(list) : ''}
+  ${sc.has('quick') ? `<h4>Quick status list</h4><table><thead><tr><th>GCF / Internal no</th><th>Reg no</th><th>Status</th><th>Issues and notes</th></tr></thead><tbody>${list.map(quickLine).map(q => `<tr><td>${esc(q.id)}</td><td>${esc(q.plate)}</td><td>${esc(q.status)}</td><td>${esc(q.iss || (q.status === 'Not inspected' ? 'Not yet inspected' : 'No issues recorded'))}</td></tr>`).join('')}</tbody></table>` : ''}
   ${sc.has('faults') && detail.length ? `<h4>Faults and notes</h4>` + detail.map(a => {
     const fs = faultsOf(a), cls = STATUS_CLASS[a.status] || 'mute';
     return `<div class="blk">
@@ -892,6 +895,12 @@ function reportText() {
   if (sc.has('ct')) { const cr = ctRows(list).filter(r => r.cls !== 'ok'); if (cr.length) { L.push(`*CT register: attention (${cr.length})*`); cr.forEach(r => L.push(`- ${idLabel(r.a)}${r.a.plate ? ' ' + r.a.plate : ''}: ${r.status}${r.a.ctExpiry ? ' ' + fmtDate(r.a.ctExpiry) : ''}`)); L.push(''); } }
   if (sc.has('docreg')) { const ds = list.map(a => ({ a, s: docStats(a) })); L.push(`*Document register:* Complete sets ${ds.filter(x => x.s.complete).length}/${ds.length} | Originals held ${ds.reduce((n, x) => n + x.s.o, 0)}/${ds.reduce((n, x) => n + x.s.n, 0)} | Copies held ${ds.reduce((n, x) => n + x.s.c, 0)}/${ds.reduce((n, x) => n + x.s.n, 0)}`); ds.filter(x => !x.s.complete).forEach(x => L.push(`- ${idLabel(x.a)}${x.a.plate ? ' ' + x.a.plate : ''}: missing ${x.s.rows.filter(r => !r.o).map(r => DOC_SHORT[r.t] + ' (orig)').concat(x.s.rows.filter(r => !r.c).map(r => DOC_SHORT[r.t] + ' (copy)')).join(', ')}`)); L.push(''); }
   if (sc.has('verify')) { const ac = auditCounts(list); L.push(`*Site verification:* Compliant ${ac.ok} | Action needed ${ac.action} | Unrecorded ${ac.unrecorded} | Ghost ${ac.ghost}`); L.push(''); }
+  if (sc.has('quick')) CATS.forEach(cat => {
+    const l = list.filter(a => a.cat === cat); if (!l.length) return;
+    L.push(`*${cat} (${l.length})*`);
+    l.forEach(a => { const q = quickLine(a); L.push(`${q.id} | ${q.plate} | ${q.status} | ${q.iss || (q.status === 'Not inspected' ? 'Not yet inspected' : 'No issues')}`); });
+    L.push('');
+  });
   if (sc.has('register')) CATS.forEach(cat => {
     const l = list.filter(a => a.cat === cat); if (!l.length) return;
     L.push(`*${cat} (${l.length})*`);
@@ -1416,7 +1425,7 @@ $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(
 const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
 window.addEventListener('online', () => { net(); scheduleSync(); }); window.addEventListener('offline', net); net();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
-const APP_VERSION = 'v52';
+const APP_VERSION = 'v53';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   const had = !!navigator.serviceWorker.controller; let shown = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
