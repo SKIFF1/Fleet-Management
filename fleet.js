@@ -363,7 +363,7 @@
     const td = (editing && editing.td) || {};
     const dateRow = item => `<div class="plrow"><span>${esc(item)}</span><input type="date" class="tdate" data-td="${v.id}|${esc(item)}" value="${esc(td[v.id + '|' + item] || vdocExpiry(v.id, item) || '')}" aria-label="${esc(item)} expiry"></div>`;
     const paper = txt => `<div class="plrow"><span>${esc(txt)}</span><span class="muted">check the paper copy</span></div>`;
-    return `<div class="plgrp"><b>${esc(label)}</b> ${esc(vlabel(v))}${label === 'Trailer' ? paper("Demande d'immatriculation") : paper('Registration (carte grise)')}${/pickup|ldv|light/i.test(v.vehicle_type || '') && label !== 'Trailer' ? '' : dateRow('Transport route authorization')}${chipFor('Insurance', v.insurance_expiry)}${chipFor('Controle Technique', v.cof_expiry)}${dateRow('Carte de stationnement')}${dateRow('Vignette (impôt + TSCR)')}<div class="muted">Enter the expiry date of each document you hold.</div></div>`;
+    return `<div class="plgrp"><b>${esc(label)}</b> ${esc(vlabel(v))}${label === 'Trailer' ? paper("Demande d'immatriculation") : paper('Registration (carte grise)')}${/pickup|ldv|light/i.test(v.vehicle_type || '') && label !== 'Trailer' ? '' : dateRow('Transport route authorization')}${chipFor('Insurance', v.insurance_expiry)}${chipFor('Controle Technique', v.cof_expiry)}${label === 'Trailer' || /pickup|ldv|light/i.test(v.vehicle_type || '') ? '' : dateRow('Carte de stationnement')}${dateRow('Vignette (impôt + TSCR)')}<div class="muted">Enter the expiry date of each document you hold.</div></div>`;
   }
   function planPanelHTML(f, tr) {
     const dr = drv(+f.driver_id), hv = veh(+f.vehicle_id);
@@ -604,7 +604,7 @@
   const DOC_TYPES = ['Registration (carte grise)', 'Transport route authorization', "Demande d'immatriculation", 'Insurance', 'Controle Technique', 'Carte de stationnement', 'Vignette (impôt + TSCR)', 'Other'];
   const NO_DATE = ['Registration (carte grise)', "Demande d'immatriculation", 'Other'];
   const isLV = v => /pickup|ldv|light/i.test(v.vehicle_type || '');
-  const typesFor = v => DOC_TYPES.filter(t => isTrailer(v) ? t !== 'Registration (carte grise)' : t !== "Demande d'immatriculation" && !(isLV(v) && t === 'Transport route authorization'));
+  const typesFor = v => DOC_TYPES.filter(t => t === 'Carte de stationnement' ? !isTrailer(v) && !isLV(v) : isTrailer(v) ? t !== 'Registration (carte grise)' : t !== "Demande d'immatriculation" && !(isLV(v) && t === 'Transport route authorization'));
   const vdocsOf = id => (D.vdocs || []).filter(x => x.entity_id === id);
   const vdocExpiry = (id, type) => (vdocsOf(id).filter(x => x.doc_type === type && x.expiry_date).map(x => x.expiry_date).sort().pop()) || '';
   async function storage(method, path, body, ctype) {
