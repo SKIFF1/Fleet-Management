@@ -792,10 +792,10 @@ function ctRegisterHTML(list) {
 
 /* ---------- document register (originals and copies held, per asset) ---------- */
 const DOC_NODATE = ['Registration (carte grise)', "Demande d'immatriculation"];
-const DN = t => t === 'Registration (carte grise)' ? "Certificat d'immatriculation" : t;
+const DN = t => t === 'Registration (carte grise)' ? "Certificat d'immatriculation (carte rose)" : t;
 const docTypesOf = a => a.cat === 'Trailer' ? ["Demande d'immatriculation", 'Transport route authorization', 'Insurance', 'Controle Technique', 'Vignette (impôt + TSCR)']
   : ['Registration (carte grise)'].concat(a.cat === 'Light vehicle' ? [] : ['Transport route authorization'], ['Insurance', 'Controle Technique'], a.cat === 'Truck' ? ['Carte de stationnement'] : [], ['Vignette (impôt + TSCR)']);
-const DOC_SHORT = { 'Registration (carte grise)': "Cert. d'immat.", "Demande d'immatriculation": 'Demande', 'Transport route authorization': 'Route auth.', 'Insurance': 'Insurance', 'Controle Technique': 'CT', 'Carte de stationnement': 'Stationnement', 'Vignette (impôt + TSCR)': 'Vignette' };
+const DOC_SHORT = { 'Registration (carte grise)': 'Carte rose', "Demande d'immatriculation": 'Demande', 'Transport route authorization': 'Route auth.', 'Insurance': 'Insurance', 'Controle Technique': 'CT', 'Carte de stationnement': 'Stationnement', 'Vignette (impôt + TSCR)': 'Vignette' };
 const dhOf = (a, t) => (a.dh && a.dh[t]) || {};
 function docDateOf(a, t) {
   if (DOC_NODATE.includes(t)) return '';
@@ -1519,7 +1519,7 @@ $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(
 const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
 window.addEventListener('online', () => { net(); scheduleSync(); }); window.addEventListener('offline', net); net();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
-const APP_VERSION = 'v62';
+const APP_VERSION = 'v63';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   const had = !!navigator.serviceWorker.controller; let shown = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
