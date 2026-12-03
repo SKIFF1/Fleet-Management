@@ -363,7 +363,7 @@
     const td = (editing && editing.td) || {};
     const dateRow = item => `<div class="plrow"><span>${esc(item)}</span><input type="date" class="tdate" data-td="${v.id}|${esc(item)}" value="${esc(td[v.id + '|' + item] || vdocExpiry(v.id, item) || '')}" aria-label="${esc(item)} expiry"></div>`;
     const paper = txt => `<div class="plrow"><span>${esc(txt)}</span><span class="muted">check the paper copy</span></div>`;
-    return `<div class="plgrp"><b>${esc(label)}</b> ${esc(vlabel(v))}${label === 'Trailer' ? paper("Demande d'immatriculation") : paper('Registration (carte grise)')}${/pickup|ldv|light/i.test(v.vehicle_type || '') && label !== 'Trailer' ? '' : dateRow('Transport route authorization')}${chipFor('Insurance', v.insurance_expiry)}${chipFor('Controle Technique', v.cof_expiry)}${label === 'Trailer' || /pickup|ldv|light/i.test(v.vehicle_type || '') ? '' : dateRow('Carte de stationnement')}${dateRow('Vignette (impôt + TSCR)')}<div class="muted">Enter the expiry date of each document you hold.</div></div>`;
+    return `<div class="plgrp"><b>${esc(label)}</b> ${esc(vlabel(v))}${label === 'Trailer' ? paper("Demande d'immatriculation") : paper("Certificat d'immatriculation")}${/pickup|ldv|light/i.test(v.vehicle_type || '') && label !== 'Trailer' ? '' : dateRow('Transport route authorization')}${chipFor('Insurance', v.insurance_expiry)}${chipFor('Controle Technique', v.cof_expiry)}${label === 'Trailer' || /pickup|ldv|light/i.test(v.vehicle_type || '') ? '' : dateRow('Carte de stationnement')}${dateRow('Vignette (impôt + TSCR)')}<div class="muted">Enter the expiry date of each document you hold.</div></div>`;
   }
   function planPanelHTML(f, tr) {
     const dr = drv(+f.driver_id), hv = veh(+f.vehicle_id);
@@ -433,7 +433,7 @@
     D.vehicles.forEach(v => {
       const g = isTrailer(v) ? 'Trailer' : isLV(v) ? 'Light vehicle' : 'Truck', base = { g, key: 'v' + v.id, who: vlabel(v), sub: (v.vehicle_type || g), vid: v.id };
       typesFor(v).forEach(t => {
-        if (NO_DATE.includes(t)) { const have = vdocsOf(v.id).some(x => x.doc_type === t && x.storage_path); T.push(Object.assign({}, base, { what: t, date: '', nodate: true, have, k: 'nodate', cls: have ? 'ok' : 'mute', txt: have ? 'On file' : 'Not uploaded', d: null, kind: 'vdoc', id: v.id, type: t })); return; }
+        if (NO_DATE.includes(t)) { const have = vdocsOf(v.id).some(x => x.doc_type === t && x.storage_path); T.push(Object.assign({}, base, { what: dn(t), date: '', nodate: true, have, k: 'nodate', cls: have ? 'ok' : 'mute', txt: have ? 'On file' : 'Not uploaded', d: null, kind: 'vdoc', id: v.id, type: t })); return; }
         if (t === 'Insurance') T.push(mk(Object.assign({}, base, { what: t, date: v.insurance_expiry, kind: 'veh', id: v.id, f: 'insurance_expiry' })));
         else if (t === 'Controle Technique') T.push(mk(Object.assign({}, base, { what: t, date: bestCt(v), fromReg: bestCt(v) !== (v.cof_expiry || ''), kind: 'veh', id: v.id, f: 'cof_expiry' })));
         else T.push(mk(Object.assign({}, base, { what: t, date: vdocExpiry(v.id, t), kind: 'vdoc', id: v.id, type: t })));
@@ -603,6 +603,7 @@
   /* ---------- vehicle documents (upload, view, delete) ---------- */
   const DOC_TYPES = ['Registration (carte grise)', 'Transport route authorization', "Demande d'immatriculation", 'Insurance', 'Controle Technique', 'Carte de stationnement', 'Vignette (impôt + TSCR)', 'Other'];
   const NO_DATE = ['Registration (carte grise)', "Demande d'immatriculation", 'Other'];
+  const dn = t => t === 'Registration (carte grise)' ? "Certificat d'immatriculation" : t;
   const isLV = v => /pickup|ldv|light/i.test(v.vehicle_type || '');
   const typesFor = v => DOC_TYPES.filter(t => t === 'Carte de stationnement' ? !isTrailer(v) && !isLV(v) : isTrailer(v) ? t !== 'Registration (carte grise)' : t !== "Demande d'immatriculation" && !(isLV(v) && t === 'Transport route authorization'));
   const vdocsOf = id => (D.vdocs || []).filter(x => x.entity_id === id);
@@ -638,7 +639,7 @@
     const rows = typesFor(v).map(t => {
       const files = vdocsOf(id).filter(x => x.doc_type === t), exp = vdocExpiry(id, t) || (t === 'Insurance' ? v.insurance_expiry : t === 'Controle Technique' ? v.cof_expiry : '');
       const tc = exp ? timerCls(exp) : null;
-      return `<div class="plgrp"><div class="plrow dh"><b>${esc(t)}</b><span class="dr">${NO_DATE.includes(t) ? '' : (tc ? `<span class="pill ${tc.cls}">${esc(fmtDate(exp))} · ${esc(tc.txt)}</span>` : '<span class="pill bad">No date</span>')}<button class="btn" data-add="${esc(t)}">+</button></span></div>
+      return `<div class="plgrp"><div class="plrow dh"><b>${esc(dn(t))}</b><span class="dr">${NO_DATE.includes(t) ? '' : (tc ? `<span class="pill ${tc.cls}">${esc(fmtDate(exp))} · ${esc(tc.txt)}</span>` : '<span class="pill bad">No date</span>')}<button class="btn" data-add="${esc(t)}">+</button></span></div>
         ${files.map(f => `<div class="plrow"><span>${esc(f.filename || 'Date only')}<br><span class="muted">${esc((f.uploaded_at || '').slice(0, 10))}${f.expiry_date ? ' · exp ' + esc(fmtDate(f.expiry_date)) : ''}${f.notes ? ' · ' + esc(f.notes) : ''}</span></span><span>${f.storage_path ? `<button class="link" data-view="${f.id}">View</button> ` : ''}<button class="link" data-del="${f.id}">Delete</button></span></div>`).join('')}</div>`;
     }).join('');
     openModal(`<h3>${esc(v.reg)} documents</h3><div class="muted">${esc(v.model || '')} · ${esc(v.vehicle_type || '')}</div>${rows}<div class="row"><button class="btn" id="vdb">Back to vehicles</button><button class="btn" id="vdx">Close</button></div>`);

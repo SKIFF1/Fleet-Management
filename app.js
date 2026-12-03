@@ -792,9 +792,10 @@ function ctRegisterHTML(list) {
 
 /* ---------- document register (originals and copies held, per asset) ---------- */
 const DOC_NODATE = ['Registration (carte grise)', "Demande d'immatriculation"];
+const DN = t => t === 'Registration (carte grise)' ? "Certificat d'immatriculation" : t;
 const docTypesOf = a => a.cat === 'Trailer' ? ["Demande d'immatriculation", 'Transport route authorization', 'Insurance', 'Controle Technique', 'Vignette (impôt + TSCR)']
   : ['Registration (carte grise)'].concat(a.cat === 'Light vehicle' ? [] : ['Transport route authorization'], ['Insurance', 'Controle Technique'], a.cat === 'Truck' ? ['Carte de stationnement'] : [], ['Vignette (impôt + TSCR)']);
-const DOC_SHORT = { 'Registration (carte grise)': 'Carte grise', "Demande d'immatriculation": 'Demande', 'Transport route authorization': 'Route auth.', 'Insurance': 'Insurance', 'Controle Technique': 'CT', 'Carte de stationnement': 'Stationnement', 'Vignette (impôt + TSCR)': 'Vignette' };
+const DOC_SHORT = { 'Registration (carte grise)': "Cert. d'immat.", "Demande d'immatriculation": 'Demande', 'Transport route authorization': 'Route auth.', 'Insurance': 'Insurance', 'Controle Technique': 'CT', 'Carte de stationnement': 'Stationnement', 'Vignette (impôt + TSCR)': 'Vignette' };
 const dhOf = (a, t) => (a.dh && a.dh[t]) || {};
 function docDateOf(a, t) {
   if (DOC_NODATE.includes(t)) return '';
@@ -831,7 +832,7 @@ function renderDocs() {
     <div class="docs-list">${list.length ? list.map(a => {
       const s = st.get(a.id), open = dui.open.has(a.id), pct = s.n ? Math.round((s.o + s.c) / (2 * s.n) * 100) : 0;
       return `<div class="dcard ${s.complete ? 'ok' : s.bad ? 'bad' : 'warn'}"><button class="dhead" data-dopen="${a.id}"><span class="dt"><b>${esc(idLabel(a))}</b>${a.plate ? `<span class="plate">${esc(a.plate)}</span>` : ''}<span class="muted">${esc(a.cat)}</span></span><span class="dsum">O ${s.o}/${s.n} · C ${s.c}/${s.n}${s.bad ? ` · <b class="t-bad">${s.bad} date${s.bad > 1 ? 's' : ''}</b>` : ''}</span><span class="bar"><i style="width:${pct}%"></i></span></button>
-        ${open ? `<div class="dbody">${s.rows.map(r => `<div class="drow"><div class="dn">${esc(r.t)}${r.txt ? `<div class="pill ${r.cls}">${esc(r.txt)}</div>` : ''}</div>
+        ${open ? `<div class="dbody">${s.rows.map(r => `<div class="drow"><div class="dn">${esc(DN(r.t))}${r.txt ? `<div class="pill ${r.cls}">${esc(r.txt)}</div>` : ''}</div>
             <button class="tgl ${r.o ? 'on' : ''}" data-dtg="${a.id}" data-t="${esc(r.t)}" data-k="o" ${rw ? '' : 'disabled'}>${r.o ? '&#10003; ' : ''}Original</button><button class="tgl ${r.c ? 'on' : ''}" data-dtg="${a.id}" data-t="${esc(r.t)}" data-k="c" ${rw ? '' : 'disabled'}>${r.c ? '&#10003; ' : ''}Copy</button></div>`).join('')}
           <div class="row">${rw ? `<button class="btn" data-dall="${a.id}" data-k="o">All originals</button><button class="btn" data-dall="${a.id}" data-k="c">All copies</button><button class="btn" data-dclr="${a.id}">Clear</button>` : ''}<button class="btn" data-dtim="${a.id}">Open in Timers</button></div></div>` : ''}</div>`;
     }).join('') : '<div class="empty">No assets match.</div>'}</div>`;
@@ -857,7 +858,7 @@ function docRegHTML(list) {
       ${l.map(({ a, s }) => `<tr><td>${esc(idLabel(a))}</td><td>${esc(a.plate)}</td>${cols.map(c => { const r = s.rows.find(x => x.t === c); return r ? cell(r) : '<td class="dhc muted">n/a</td>'; }).join('')}<td><b class="${s.complete ? 't-ok' : 't-bad'}">${s.o}/${s.n} · ${s.c}/${s.n}</b></td></tr>`).join('')}</tbody></table>`; }).join('')}`;
 }
 function docRows(list) {
-  return list.flatMap(a => docStats(a).rows.map(r => ({ 'GCF No': a.gcfNo, 'Internal No': a.internalNo, 'Plate': a.plate, 'Description': a.description, 'Category': a.cat, 'Document': r.t, 'Original held': r.o ? 'Yes' : 'No', 'Copy held': r.c ? 'Yes' : 'No', 'Expiry date': r.date ? fmtDate(r.date) : '', 'Days left': r.d === null ? '' : r.d, 'Status': r.k === 'nd' ? (r.o || r.c ? 'On file' : 'Not on file') : r.k === 'none' ? 'No date' : r.k === 'expired' ? 'EXPIRED' : r.k === 'soon' ? 'Due within 30 days' : 'Valid' })));
+  return list.flatMap(a => docStats(a).rows.map(r => ({ 'GCF No': a.gcfNo, 'Internal No': a.internalNo, 'Plate': a.plate, 'Description': a.description, 'Category': a.cat, 'Document': DN(r.t), 'Original held': r.o ? 'Yes' : 'No', 'Copy held': r.c ? 'Yes' : 'No', 'Expiry date': r.date ? fmtDate(r.date) : '', 'Days left': r.d === null ? '' : r.d, 'Status': r.k === 'nd' ? (r.o || r.c ? 'On file' : 'Not on file') : r.k === 'none' ? 'No date' : r.k === 'expired' ? 'EXPIRED' : r.k === 'soon' ? 'Due within 30 days' : 'Valid' })));
 }
 
 function reportHTML() {
@@ -1518,7 +1519,7 @@ $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(
 const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
 window.addEventListener('online', () => { net(); scheduleSync(); }); window.addEventListener('offline', net); net();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
-const APP_VERSION = 'v61';
+const APP_VERSION = 'v62';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   const had = !!navigator.serviceWorker.controller; let shown = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
