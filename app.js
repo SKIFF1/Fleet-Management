@@ -805,7 +805,7 @@ function docInfo(a, t) {
   const d = date ? daysTo(date) : null;
   const k = nd ? 'nd' : !date ? 'none' : d < 0 ? 'expired' : d <= 30 ? 'soon' : 'ok';
   const txt = nd ? '' : !date ? 'No date' : d < 0 ? `Expired ${-d} d ago` : `${fmtDate(date)} · ${d} d`;
-  return { t, date, d, k, txt, o: !!h.o, c: !!h.c, cls: k === 'expired' || k === 'none' ? 'bad' : k === 'soon' ? 'warn' : k === 'ok' ? 'ok' : 'mute' };
+  return { t, date, d, k, txt, o: !!h.o, c: t === 'Controle Technique' ? !!a.inFolder : !!h.c, cls: k === 'expired' || k === 'none' ? 'bad' : k === 'soon' ? 'warn' : k === 'ok' ? 'ok' : 'mute' };
 }
 function docStats(a) {
   const rows = docTypesOf(a).map(t => docInfo(a, t));
@@ -840,9 +840,9 @@ function renderDocs() {
   $$('[data-dcat]', el).forEach(b => b.onclick = () => { dui.cat = b.dataset.dcat; renderDocs(); });
   $$('[data-df]', el).forEach(b => b.onclick = () => { dui.f = b.dataset.df; renderDocs(); });
   $$('[data-dopen]', el).forEach(b => b.onclick = () => { const id = b.dataset.dopen; dui.open.has(id) ? dui.open.delete(id) : dui.open.add(id); renderDocs(); });
-  $$('[data-dtg]', el).forEach(b => b.onclick = () => { const a = S.assets.find(x => x.id === b.dataset.dtg); if (a) touch(a, dh => { const o = dh[b.dataset.t] = Object.assign({}, dh[b.dataset.t]); o[b.dataset.k] = !o[b.dataset.k]; }); });
-  $$('[data-dall]', el).forEach(b => b.onclick = () => { const a = S.assets.find(x => x.id === b.dataset.dall); if (a) touch(a, dh => docTypesOf(a).forEach(t => { dh[t] = Object.assign({}, dh[t], { [b.dataset.k]: true }); })); });
-  $$('[data-dclr]', el).forEach(b => b.onclick = () => { const a = S.assets.find(x => x.id === b.dataset.dclr); if (a && confirm('Clear all ticks for this asset?')) touch(a, dh => { Object.keys(dh).forEach(k => delete dh[k]); }); });
+  $$('[data-dtg]', el).forEach(b => b.onclick = () => { const a = S.assets.find(x => x.id === b.dataset.dtg); if (a) touch(a, dh => { if (b.dataset.t === 'Controle Technique' && b.dataset.k === 'c') { a.inFolder = !a.inFolder; return; } const o = dh[b.dataset.t] = Object.assign({}, dh[b.dataset.t]); o[b.dataset.k] = !o[b.dataset.k]; }); });
+  $$('[data-dall]', el).forEach(b => b.onclick = () => { const a = S.assets.find(x => x.id === b.dataset.dall); if (a) touch(a, dh => { docTypesOf(a).forEach(t => { dh[t] = Object.assign({}, dh[t], { [b.dataset.k]: true }); }); if (b.dataset.k === 'c') a.inFolder = true; }); });
+  $$('[data-dclr]', el).forEach(b => b.onclick = () => { const a = S.assets.find(x => x.id === b.dataset.dclr); if (a && confirm('Clear all ticks for this asset?')) touch(a, dh => { Object.keys(dh).forEach(k => delete dh[k]); a.inFolder = false; }); });
   $$('[data-dtim]', el).forEach(b => b.onclick = () => { const a = S.assets.find(x => x.id === b.dataset.dtim); if (a && window.AR && AR.openTimers) AR.openTimers(a); });
 }
 function docRegHTML(list) {
@@ -1518,7 +1518,7 @@ $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(
 const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
 window.addEventListener('online', () => { net(); scheduleSync(); }); window.addEventListener('offline', net); net();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
-const APP_VERSION = 'v59';
+const APP_VERSION = 'v60';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   const had = !!navigator.serviceWorker.controller; let shown = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -1537,6 +1537,7 @@ window.AR = {
 };
 
 /* ---------- start ---------- */
+S.assets.forEach(a => { const c = a.dh && a.dh['Controle Technique']; if (c && c.c && !a.inFolder) a.inFolder = true; });
 gate();
 go('register');
 scheduleSync();
