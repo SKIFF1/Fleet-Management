@@ -676,11 +676,21 @@ function xlSheet(ws, aoa, meta, title, sheetName) {
       if (ri % 2) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.zebra } };
       if (typeof v === 'number') { if (money[ci]) c.numFmt = '#,##0.00;[Red]-#,##0.00'; else if (kmc[ci]) c.numFmt = '#,##0'; }
       if (typeof v === 'number' && /variance/i.test(hdr[ci]) && Math.abs(v) > 0.004) { c.font = { name: 'Calibri', size: 10, bold: true, color: { argb: XL.bad[1] } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.bad[0] } }; }
-      else if (typeof v === 'string' && v && tonec[ci]) { const tone = xlTone(v); if (tone) { c.font = { name: 'Calibri', size: 10, bold: true, color: { argb: tone[1] } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: tone[0] } }; c.alignment.horizontal = 'center'; } }
+      else if (typeof v === 'string' && v && tonec[ci] && !(String(hdr[ci]) === 'Status' && ['Trucks', 'Light vehicles', 'Trailers', 'Maintenance log'].includes(sheetName))) { const tone = xlTone(v); if (tone) { c.font = { name: 'Calibri', size: 10, bold: true, color: { argb: tone[1] } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: tone[0] } }; c.alignment.horizontal = 'center'; } }
       widths[ci] = Math.min(46, Math.max(widths[ci], String(v).length + 2));
     }
   });
   widths.forEach((w, i) => { ws.getColumn(i + 1).width = Math.max(9, w); });
+  { const si = hdr.indexOf('Status'), last = H + aoa.length - 1;
+    const lists = { 'Trucks': STATUSES, 'Light vehicles': STATUSES, 'Trailers': STATUSES, 'Maintenance log': ['Open', 'In progress', 'Done'] };
+    if (si >= 0 && lists[sheetName] && aoa.length > 1) {
+      const L = lastCol(si + 1), ref = `${L}${H + 1}:${L}${last}`;
+      const dv = { type: 'list', allowBlank: true, formulae: ['"' + lists[sheetName].join(',') + '"'], showErrorMessage: true, errorTitle: 'Status', error: 'Pick a status from the list.' };
+      if (ws.dataValidations && ws.dataValidations.add) ws.dataValidations.add(ref, dv); else for (let rr = H + 1; rr <= last; rr++) ws.getCell(rr, si + 1).dataValidation = dv;
+      const rules = lists[sheetName].map(st => { const t = sheetName === 'Maintenance log' ? (st === 'Done' ? XL.ok : st === 'In progress' ? XL.warn : XL.bad) : xlTone(st); return t ? { type: 'cellIs', operator: 'equal', formulae: ['"' + st + '"'], style: { font: { bold: true, color: { argb: t[1] } }, fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: t[0] } } } } : null; }).filter(Boolean);
+      if (rules.length) ws.addConditionalFormatting({ ref, rules });
+      ws.getCell(H, si + 1).note = 'Pick a status from the dropdown. Colours and the Dashboard counts update by themselves.';
+    } }
   { const tc = hdr.map((h, i) => /^(cash given|expenses with pop|expenses without pop|total expenses|cash returned|variance|cost|total cost|amount|downtime days|days open or downtime)$/i.test(String(h)) && aoa.slice(1).some(rw => typeof rw[i] === 'number') ? i : -1).filter(i => i >= 0);
     if (tc.length && aoa.length > 1) { const tr = H + aoa.length + 1, first = H + 1, last = H + aoa.length - 1; ws.getRow(tr).height = 20;
       const lab = ws.getCell(tr, 1); lab.value = 'Total (visible rows)'; lab.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: XL.white } };
@@ -691,7 +701,7 @@ function xlSheet(ws, aoa, meta, title, sheetName) {
   ws.pageSetup = { orientation: n > 7 ? 'landscape' : 'portrait', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.4, right: 0.4, top: 0.6, bottom: 0.6, header: 0.3, footer: 0.3 }, printTitlesRow: H + ':' + H };
   ws.headerFooter = { oddHeader: '&L&"Calibri,Bold"' + title.replace(/&/g, '&&') + '&R&D', oddFooter: '&L' + sheetName.replace(/&/g, '&&') + '&CPage &P of &N&R' + meta.replace(/&/g, '&&').slice(0, 60) };
 }
-function xlDashboard(ws, aoa, title, meta) {
+function xlDashboard(ws, aoa, title, meta, ref) {
   ws.properties.tabColor = { argb: XL.navy };
   const cols = Math.max(3, ...aoa.map(r => r.length)); ws.getColumn(1).width = 46; ws.getColumn(2).width = 12; ws.getColumn(3).width = 78;
   ws.mergeCells(1, 1, 1, cols); const t = ws.getCell(1, 1); t.value = title + '  |  Summary'; t.font = { name: 'Calibri', size: 16, bold: true, color: { argb: XL.white } }; t.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.navy } }; t.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(1).height = 32;
@@ -700,8 +710,17 @@ function xlDashboard(ws, aoa, title, meta) {
   aoa.slice(3).forEach(row => {
     r++; const isHead = row.length >= 2 && typeof row[0] === 'string' && row[0] === row[0].toUpperCase() && row[0].length > 3 && typeof row[1] === 'string';
     if (!row.length) { ws.getRow(r).height = 8; z = 0; return; }
+    const CATSH = { 'Truck': 'Trucks', 'Light vehicle': 'Light vehicles', 'Trailer': 'Trailers' }, SHN = ['Trucks', 'Light vehicles', 'Trailers'];
+    const cf = (sh, st) => { const q = ref && ref(sh); return q ? `COUNTIF(${q},"${st}")` : null; };
     row.forEach((v, ci) => {
       const c = ws.getCell(r, ci + 1); c.value = v === '' ? null : v;
+      if (!isHead && typeof v === 'number' && ref) {
+        let f = null;
+        if (STATUSES.includes(row[0]) && ci >= 1 && ci <= 4) f = ci >= 1 && ci <= 3 ? cf(SHN[ci - 1], row[0]) : ci === 4 ? `SUM(B${r}:D${r})` : null;
+        else if (CATSH[row[0]] && ref(CATSH[row[0]])) { const sh = CATSH[row[0]], q = ref(sh); f = ci === 1 ? `ROWS(${q})` : ci === 2 ? `${cf(sh, 'Operational')}+${cf(sh, 'Standby')}` : ci === 3 ? cf(sh, 'Running with defects') : ci === 4 ? `${cf(sh, 'Grounded')}+${cf(sh, 'Awaiting parts')}+${cf(sh, 'In workshop')}` : ci === 5 ? cf(sh, 'Not inspected') : null; }
+        else if (row[0] === 'Total' && ci >= 1) f = `SUM(${String.fromCharCode(65 + ci)}${r - 3}:${String.fromCharCode(65 + ci)}${r - 1})`;
+        if (f) c.value = { formula: f, result: v };
+      }
       if (isHead) { c.font = { name: 'Calibri', size: 11, bold: true, color: { argb: XL.white } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.navy2 } }; c.alignment = { vertical: 'middle', horizontal: ci === 1 ? 'center' : 'left', indent: ci === 0 ? 1 : 0 }; c.border = { bottom: { style: 'medium', color: { argb: XL.gold } } }; }
       else { c.font = { name: 'Calibri', size: 10.5, bold: ci === 1 }; c.alignment = { vertical: 'middle', horizontal: ci === 1 ? 'center' : 'left', indent: ci === 0 ? 1 : 0, wrapText: ci === 2 }; c.border = { bottom: { style: 'thin', color: { argb: XL.line } } };
         if (z % 2) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.zebra } };
@@ -739,7 +758,7 @@ async function proExcel(wb, name, list) {
   });
   r += 2; cover.mergeCells(r, 2, r, 4); const ft = cover.getCell(r, 2); ft.value = 'Generated ' + new Date().toLocaleString() + '. Colours: red needs action, amber is due soon, green is in order.'; ft.font = { name: 'Calibri', size: 9, italic: true, color: { argb: 'FF5B6577' } };
   cover.pageSetup = { orientation: 'portrait', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 1, margins: { left: 0.5, right: 0.5, top: 0.6, bottom: 0.6, header: 0.3, footer: 0.3 } };
-  sheets.forEach(({ nm, aoa }) => { const ws = X.addWorksheet(nm.slice(0, 31)); if (nm === 'Dashboard') xlDashboard(ws, aoa, title, meta); else xlSheet(ws, aoa, meta, title, nm); });
+  sheets.forEach(({ nm, aoa }) => { const ws = X.addWorksheet(nm.slice(0, 31)); if (nm === 'Dashboard') xlDashboard(ws, aoa, title, meta, shn => { const x = sheets.find(q => q.nm === shn); if (!x || x.aoa.length < 2) return null; const ci = (x.aoa[0] || []).indexOf('Status'); if (ci < 0) return null; const L = String.fromCharCode(65 + ci); return `'${shn}'!$${L}$5:$${L}$${4 + x.aoa.length - 1}`; }); else xlSheet(ws, aoa, meta, title, nm); });
   const buf = await X.xlsx.writeBuffer();
   download(`${name}-${todayISO()}.xlsx`, new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
 }
@@ -1462,7 +1481,7 @@ $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(
 const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
 window.addEventListener('online', () => { net(); scheduleSync(); }); window.addEventListener('offline', net); net();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
-const APP_VERSION = 'v57';
+const APP_VERSION = 'v58';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   const had = !!navigator.serviceWorker.controller; let shown = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
