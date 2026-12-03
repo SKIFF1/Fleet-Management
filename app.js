@@ -1210,8 +1210,8 @@ async function manualChecklist(list) {
     ws.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, horizontalCentered: true, margins: { left: 0.3, right: 0.3, top: 0.5, bottom: 0.55, header: 0.2, footer: 0.25 }, printTitlesRow: '1:6' };
     ws.headerFooter = { oddFooter: `&L&8${(m.company || '').replace(/&/g, '&&')} - Document checklist - ${MC_TITLE[cat]}&C&8Checked by: ______________________   Date: ____________&R&8Page &P of &N` };
     ws.getColumn(1).width = 5; ws.getColumn(2).width = 19; ws.getColumn(3).width = 14; ws.getColumn(4).width = 24;
-    for (let c = firstDoc; c <= lastDoc; c++) ws.getColumn(c).width = 6.2;
-    ws.getColumn(notesCol).width = 38;
+    for (let c = firstDoc; c <= lastDoc; c++) ws.getColumn(c).width = 6.8;
+    ws.getColumn(notesCol).width = 34;
     // title band
     ws.mergeCells(1, 1, 1, total); const t = ws.getCell(1, 1); t.value = `DOCUMENT CHECKLIST  -  ${MC_TITLE[cat].toUpperCase()}`; t.font = { name: 'Calibri', size: 18, bold: true, color: { argb: XL.white } }; t.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(1).height = 34;
     for (let c = 1; c <= total; c++) ws.getCell(1, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.navy } };
@@ -1224,7 +1224,7 @@ async function manualChecklist(list) {
     ws.getRow(5).height = 44; ws.getRow(6).height = 18;
     const head = (r, c, v, o) => { const x = ws.getCell(r, c); if (v !== null) x.value = v; x.font = { name: 'Calibri', size: o && o.size || 10, bold: true, color: { argb: XL.white } }; x.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true, textRotation: o && o.rot || 0 }; x.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: o && o.fill || accent } }; x.border = { top: thin, left: thin, bottom: thin, right: thin }; };
     ['No.', 'GCF / Internal no', 'Reg no', 'Description'].forEach((h, i) => { ws.mergeCells(5, i + 1, 6, i + 1); head(5, i + 1, h, { fill: XL.navy2 }); head(6, i + 1, null, { fill: XL.navy2 }); });
-    docs.forEach((d, i) => { const c = firstDoc + i * 2; ws.mergeCells(5, c, 5, c + 1); head(5, c, d, { fill: i % 2 ? accent : XL.navy2 }); head(5, c + 1, null, { fill: i % 2 ? accent : XL.navy2 }); head(6, c, 'O', { fill: i % 2 ? accent : XL.navy2 }); head(6, c + 1, 'C', { fill: i % 2 ? accent : XL.navy2 }); });
+    docs.forEach((d, i) => { const c = firstDoc + i * 2; ws.mergeCells(5, c, 5, c + 1); head(5, c, d, { fill: i % 2 ? accent : XL.navy2, size: 9 }); head(5, c + 1, null, { fill: i % 2 ? accent : XL.navy2 }); head(6, c, 'O', { fill: i % 2 ? accent : XL.navy2 }); head(6, c + 1, 'C', { fill: i % 2 ? accent : XL.navy2 }); });
     ws.mergeCells(5, notesCol, 6, notesCol); head(5, notesCol, 'Notes', { fill: XL.navy2 }); head(6, notesCol, null, { fill: XL.navy2 });
     // rows
     items.forEach((a, i) => {
