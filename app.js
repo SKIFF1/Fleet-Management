@@ -1188,6 +1188,72 @@ $('#importFile').addEventListener('change', async e => {
 
 
 
+
+/* ---------- manual document checklist (printable Excel) ---------- */
+const MC_SETS = {
+  'Truck': ['Carte rose', 'Insurance', 'Parking', 'Vignette', 'Immatriculation'],
+  'Light vehicle': ['Insurance', 'Controle Technique', 'Immatriculation', 'Carte rose', 'Vignette'],
+  'Trailer': ['Route authorization', 'Insurance', 'Controle Technique', 'Stationnement (Parking)', 'Vignette', 'Immatriculation']
+};
+const MC_TITLE = { 'Truck': 'Trucks', 'Light vehicle': 'Light vehicles', 'Trailer': 'Trailers' };
+const MC_COL = { 'Truck': 'FF2B5FA8', 'Light vehicle': 'FF2E7D4F', 'Trailer': 'FFB8892B' };
+async function manualChecklist(list) {
+  await loadScript('exceljs.min.js');
+  const m = repMeta(), X = new ExcelJS.Workbook(); X.creator = m.prepared || m.company || 'Fleet and Logistics App'; X.created = new Date(); X.title = 'Document checklist';
+  const thin = { style: 'thin', color: { argb: XL.line } }, box = { top: thin, left: thin, bottom: thin, right: thin };
+  const med = { style: 'medium', color: { argb: XL.navy } };
+  let made = 0;
+  CATS.forEach(cat => {
+    const items = list.filter(a => a.cat === cat); if (!items.length || !MC_SETS[cat]) return; made++;
+    const docs = MC_SETS[cat], accent = MC_COL[cat], nDoc = docs.length, firstDoc = 5, lastDoc = firstDoc + nDoc * 2 - 1, notesCol = lastDoc + 1, total = notesCol;
+    const ws = X.addWorksheet(MC_TITLE[cat], { views: [{ showGridLines: false, state: 'frozen', ySplit: 6 }], properties: { tabColor: { argb: accent } } });
+    ws.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, horizontalCentered: true, margins: { left: 0.3, right: 0.3, top: 0.5, bottom: 0.55, header: 0.2, footer: 0.25 }, printTitlesRow: '1:6' };
+    ws.headerFooter = { oddFooter: `&L&8${(m.company || '').replace(/&/g, '&&')} - Document checklist - ${MC_TITLE[cat]}&C&8Checked by: ______________________   Date: ____________&R&8Page &P of &N` };
+    ws.getColumn(1).width = 5; ws.getColumn(2).width = 19; ws.getColumn(3).width = 14; ws.getColumn(4).width = 24;
+    for (let c = firstDoc; c <= lastDoc; c++) ws.getColumn(c).width = 6.2;
+    ws.getColumn(notesCol).width = 38;
+    // title band
+    ws.mergeCells(1, 1, 1, total); const t = ws.getCell(1, 1); t.value = `DOCUMENT CHECKLIST  -  ${MC_TITLE[cat].toUpperCase()}`; t.font = { name: 'Calibri', size: 18, bold: true, color: { argb: XL.white } }; t.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(1).height = 34;
+    for (let c = 1; c <= total; c++) ws.getCell(1, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.navy } };
+    ws.mergeCells(2, 1, 2, total); const u = ws.getCell(2, 1); u.value = [m.company, m.site ? 'Site: ' + m.site : '', 'Date: ' + fmtDate(m.date), items.length + ' ' + MC_TITLE[cat].toLowerCase()].filter(Boolean).join('     |     '); u.font = { name: 'Calibri', size: 10.5, color: { argb: XL.white } }; u.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(2).height = 20;
+    for (let c = 1; c <= total; c++) ws.getCell(2, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.navy2 } };
+    ws.mergeCells(3, 1, 3, total); const k = ws.getCell(3, 1); k.value = 'O = original held     C = copy held     Tick each box by hand.  Write any problem in Notes (missing, expired, copy to make, who holds it).'; k.font = { name: 'Calibri', size: 9.5, italic: true, color: { argb: 'FF5A6478' } }; k.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(3).height = 18;
+    for (let c = 1; c <= total; c++) ws.getCell(3, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.goldSoft } };
+    ws.getRow(4).height = 6;
+    // group header (row 5) + sub header (row 6)
+    ws.getRow(5).height = 44; ws.getRow(6).height = 18;
+    const head = (r, c, v, o) => { const x = ws.getCell(r, c); if (v !== null) x.value = v; x.font = { name: 'Calibri', size: o && o.size || 10, bold: true, color: { argb: XL.white } }; x.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true, textRotation: o && o.rot || 0 }; x.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: o && o.fill || accent } }; x.border = { top: thin, left: thin, bottom: thin, right: thin }; };
+    ['No.', 'GCF / Internal no', 'Reg no', 'Description'].forEach((h, i) => { ws.mergeCells(5, i + 1, 6, i + 1); head(5, i + 1, h, { fill: XL.navy2 }); head(6, i + 1, null, { fill: XL.navy2 }); });
+    docs.forEach((d, i) => { const c = firstDoc + i * 2; ws.mergeCells(5, c, 5, c + 1); head(5, c, d, { fill: i % 2 ? accent : XL.navy2 }); head(5, c + 1, null, { fill: i % 2 ? accent : XL.navy2 }); head(6, c, 'O', { fill: i % 2 ? accent : XL.navy2 }); head(6, c + 1, 'C', { fill: i % 2 ? accent : XL.navy2 }); });
+    ws.mergeCells(5, notesCol, 6, notesCol); head(5, notesCol, 'Notes', { fill: XL.navy2 }); head(6, notesCol, null, { fill: XL.navy2 });
+    // rows
+    items.forEach((a, i) => {
+      const r = 7 + i; ws.getRow(r).height = 26; const zebra = i % 2 ? XL.zebra : XL.white;
+      const set = (c, v, o) => { const x = ws.getCell(r, c); x.value = v; x.font = { name: 'Calibri', size: o && o.size || 10.5, bold: !!(o && o.bold) }; x.alignment = { horizontal: o && o.h || 'left', vertical: 'middle', wrapText: true, indent: o && o.h ? 0 : 1 }; x.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: zebra } }; x.border = box; };
+      set(1, i + 1, { h: 'center', size: 9.5 }); set(2, [a.gcfNo, a.internalNo].filter(Boolean).join(' / ') || '-', { bold: true }); set(3, a.plate || '', { bold: true }); set(4, a.description || '', { size: 9.5 });
+      for (let c = firstDoc; c <= lastDoc; c++) { set(c, '☐', { h: 'center', size: 15 }); ws.getCell(r, c).font = { name: 'Segoe UI Symbol', size: 15, color: { argb: 'FF3A4660' } }; }
+      for (let d = 1; d < nDoc; d++) ws.getCell(r, firstDoc + d * 2).border = Object.assign({}, box, { left: med });
+      ws.getCell(r, firstDoc).border = Object.assign({}, box, { left: med });
+      set(notesCol, '', {});
+    });
+    // notes area
+    let r = 7 + items.length + 1;
+    ws.mergeCells(r, 1, r, total); const nh = ws.getCell(r, 1); nh.value = 'GENERAL NOTES'; nh.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: XL.white } }; nh.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(r).height = 20;
+    for (let c = 1; c <= total; c++) ws.getCell(r, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: accent } };
+    for (let n = 1; n <= 5; n++) { r++; ws.mergeCells(r, 1, r, total); ws.getRow(r).height = 24; for (let c = 1; c <= total; c++) ws.getCell(r, c).border = { bottom: thin }; }
+    r += 2; ws.mergeCells(r, 1, r, 8); ws.mergeCells(r, 9, r, total); ws.getRow(r).height = 24;
+    const sg = ws.getCell(r, 1); sg.value = 'Checked by (name and signature):'; sg.font = { name: 'Calibri', size: 10, bold: true }; sg.alignment = { vertical: 'bottom' };
+    const sd = ws.getCell(r, 9); sd.value = 'Date:'; sd.font = { name: 'Calibri', size: 10, bold: true }; sd.alignment = { vertical: 'bottom' };
+    for (let c = 1; c <= total; c++) ws.getCell(r, c).border = { bottom: { style: 'thin', color: { argb: XL.navy } } };
+    ws.pageSetup.printArea = `A1:${ws.getColumn(total).letter}${r}`;
+  });
+  if (!made) return toast('No trucks, light vehicles or trailers to list');
+  const buf = await X.xlsx.writeBuffer();
+  download(`Document-Checklist-${todayISO()}.xlsx`, new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  toast('Checklist ready: open it and print');
+}
+$('#mcBtn').onclick = () => { const l = S.sel.length ? S.assets.filter(a => S.sel.includes(a.id)) : filtered(); if (!l.length) return toast('No assets shown'); toast('Building checklist...'); manualChecklist(l.slice().sort((a, b) => CATS.indexOf(a.cat) - CATS.indexOf(b.cat) || (a.internalNo || a.gcfNo).localeCompare(b.internalNo || b.gcfNo, undefined, { numeric: true }))).catch(e => toast('Could not build: ' + e.message)); };
+
 /* ---------- update status etc. from an edited Excel report ---------- */
 $('#statusFile').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
@@ -1519,7 +1585,7 @@ $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(
 const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
 window.addEventListener('online', () => { net(); scheduleSync(); }); window.addEventListener('offline', net); net();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
-const APP_VERSION = 'v63';
+const APP_VERSION = 'v64';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   const had = !!navigator.serviceWorker.controller; let shown = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
