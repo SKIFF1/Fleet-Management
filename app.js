@@ -1207,7 +1207,8 @@ async function manualChecklist(list) {
     const items = list.filter(a => a.cat === cat); if (!items.length || !MC_SETS[cat]) return; made++;
     const docs = MC_SETS[cat], accent = MC_COL[cat], nDoc = docs.length, firstDoc = 5, lastDoc = firstDoc + nDoc * 2 - 1, notesCol = lastDoc + 1, total = notesCol;
     const ws = X.addWorksheet(MC_TITLE[cat], { views: [{ showGridLines: false, state: 'frozen', ySplit: 6 }], properties: { tabColor: { argb: accent } } });
-    ws.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, horizontalCentered: true, margins: { left: 0.3, right: 0.3, top: 0.5, bottom: 0.55, header: 0.2, footer: 0.25 }, printTitlesRow: '1:6' };
+    const widths = [5, 19, 14, 24].concat(Array(nDoc * 2).fill(6.8), [34]), wPt = widths.reduce((n, w) => n + (w * 7 + 5) * 0.75, 0), scale = Math.max(50, Math.min(100, Math.floor(798 / wPt * 100) - 2)), RH = 30, HEAD = 140, NOTES = 118, perMax = Math.max(6, Math.floor((520 * 100 / scale - HEAD - NOTES) / RH)), pages = Math.ceil(items.length / perMax), per = Math.ceil(items.length / pages);
+    ws.pageSetup = { paperSize: 9, orientation: 'landscape', scale, horizontalCentered: true, margins: { left: 0.3, right: 0.3, top: 0.5, bottom: 0.55, header: 0.2, footer: 0.25 }, printTitlesRow: '1:6' };
     ws.headerFooter = { oddFooter: `&L&8${(m.company || '').replace(/&/g, '&&')} - Document checklist - ${MC_TITLE[cat]}&C&8Checked by: ______________________   Date: ____________&R&8Page &P of &N` };
     ws.getColumn(1).width = 5; ws.getColumn(2).width = 19; ws.getColumn(3).width = 14; ws.getColumn(4).width = 24;
     for (let c = firstDoc; c <= lastDoc; c++) ws.getColumn(c).width = 6.8;
@@ -1228,19 +1229,20 @@ async function manualChecklist(list) {
     ws.mergeCells(5, notesCol, 6, notesCol); head(5, notesCol, 'Notes', { fill: XL.navy2 }); head(6, notesCol, null, { fill: XL.navy2 });
     // rows
     items.forEach((a, i) => {
-      const r = 7 + i; ws.getRow(r).height = 26; const zebra = i % 2 ? XL.zebra : XL.white;
+      const r = 7 + i; ws.getRow(r).height = RH; const zebra = i % 2 ? XL.zebra : XL.white;
       const set = (c, v, o) => { const x = ws.getCell(r, c); x.value = v; x.font = { name: 'Calibri', size: o && o.size || 10.5, bold: !!(o && o.bold) }; x.alignment = { horizontal: o && o.h || 'left', vertical: 'middle', wrapText: true, indent: o && o.h ? 0 : 1 }; x.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: zebra } }; x.border = box; };
       set(1, i + 1, { h: 'center', size: 9.5 }); set(2, [a.gcfNo, a.internalNo].filter(Boolean).join(' / ') || '-', { bold: true }); set(3, a.plate || '', { bold: true }); set(4, a.description || '', { size: 9.5 });
       for (let c = firstDoc; c <= lastDoc; c++) { set(c, '☐', { h: 'center', size: 15 }); ws.getCell(r, c).font = { name: 'Segoe UI Symbol', size: 15, color: { argb: 'FF3A4660' } }; }
       for (let d = 1; d < nDoc; d++) ws.getCell(r, firstDoc + d * 2).border = Object.assign({}, box, { left: med });
       ws.getCell(r, firstDoc).border = Object.assign({}, box, { left: med });
       set(notesCol, '', {});
+      if ((i + 1) % per === 0 && i + 1 < items.length) ws.getRow(r).addPageBreak();
     });
     // notes area
     let r = 7 + items.length + 1;
     ws.mergeCells(r, 1, r, total); const nh = ws.getCell(r, 1); nh.value = 'GENERAL NOTES'; nh.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: XL.white } }; nh.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(r).height = 20;
     for (let c = 1; c <= total; c++) ws.getCell(r, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: accent } };
-    for (let n = 1; n <= 5; n++) { r++; ws.mergeCells(r, 1, r, total); ws.getRow(r).height = 24; for (let c = 1; c <= total; c++) ws.getCell(r, c).border = { bottom: thin }; }
+    for (let n = 1; n <= 3; n++) { r++; ws.mergeCells(r, 1, r, total); ws.getRow(r).height = 24; for (let c = 1; c <= total; c++) ws.getCell(r, c).border = { bottom: thin }; }
     r += 2; ws.mergeCells(r, 1, r, 8); ws.mergeCells(r, 9, r, total); ws.getRow(r).height = 24;
     const sg = ws.getCell(r, 1); sg.value = 'Checked by (name and signature):'; sg.font = { name: 'Calibri', size: 10, bold: true }; sg.alignment = { vertical: 'bottom' };
     const sd = ws.getCell(r, 9); sd.value = 'Date:'; sd.font = { name: 'Calibri', size: 10, bold: true }; sd.alignment = { vertical: 'bottom' };
@@ -1585,7 +1587,7 @@ $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(
 const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
 window.addEventListener('online', () => { net(); scheduleSync(); }); window.addEventListener('offline', net); net();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
-const APP_VERSION = 'v66';
+const APP_VERSION = 'v67';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   const had = !!navigator.serviceWorker.controller; let shown = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
