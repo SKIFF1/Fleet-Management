@@ -666,6 +666,11 @@ function xlSheet(ws, aoa, meta, title, sheetName) {
     for (let ci = 0; ci < n; ci++) {
       let v = row[ci]; if (v === undefined || v === null) v = '';
       const c = ws.getCell(r, ci + 1); c.value = v === '' ? null : v;
+      if (sheetName === 'Trip recon' && typeof v === 'number') {
+        const L = h => lastCol(hdr.indexOf(h) + 1), has = h => hdr.indexOf(h) >= 0;
+        if (hdr[ci] === 'Total expenses' && has('Expenses with POP') && has('Expenses without POP')) c.value = { formula: `${L('Expenses with POP')}${r}+${L('Expenses without POP')}${r}`, result: v };
+        else if (hdr[ci] === 'Variance' && has('Cash given') && has('Total expenses') && has('Cash returned')) c.value = { formula: `${L('Cash given')}${r}-${L('Total expenses')}${r}-${L('Cash returned')}${r}`, result: v };
+      }
       c.font = { name: 'Calibri', size: 10 }; c.alignment = { vertical: 'middle', wrapText: String(v).length > 40, horizontal: typeof v === 'number' ? 'right' : 'left' };
       c.border = { bottom: { style: 'thin', color: { argb: XL.line } } };
       if (ri % 2) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.zebra } };
@@ -676,12 +681,15 @@ function xlSheet(ws, aoa, meta, title, sheetName) {
     }
   });
   widths.forEach((w, i) => { ws.getColumn(i + 1).width = Math.max(9, w); });
+  { const tc = hdr.map((h, i) => /^(cash given|expenses with pop|expenses without pop|total expenses|cash returned|variance|cost|total cost|amount|downtime days|days open or downtime)$/i.test(String(h)) && aoa.slice(1).some(rw => typeof rw[i] === 'number') ? i : -1).filter(i => i >= 0);
+    if (tc.length && aoa.length > 1) { const tr = H + aoa.length + 1, first = H + 1, last = H + aoa.length - 1; ws.getRow(tr).height = 20;
+      const lab = ws.getCell(tr, 1); lab.value = 'Total (visible rows)'; lab.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: XL.white } };
+      for (let ci = 0; ci < n; ci++) { const c = ws.getCell(tr, ci + 1); c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.navy2 } }; if (tc.includes(ci)) { const cl = lastCol(ci + 1); c.value = { formula: `SUBTOTAL(109,${cl}${first}:${cl}${last})`, result: aoa.slice(1).reduce((x, rw) => x + (+rw[ci] || 0), 0) }; c.numFmt = '#,##0.00;[Red]-#,##0.00'; c.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: XL.white } }; c.alignment = { horizontal: 'right' }; } } } }
   let fx = 0; while (fx < 4 && n > 8 && /^(GCF No|Internal No|Plate|Description)$/.test(String(hdr[fx]))) fx++;
   ws.views = [{ state: 'frozen', ySplit: H, xSplit: fx, showGridLines: false }];
   if (aoa.length > 1) ws.autoFilter = { from: { row: H, column: 1 }, to: { row: H + aoa.length - 1, column: n } };
   ws.pageSetup = { orientation: n > 7 ? 'landscape' : 'portrait', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.4, right: 0.4, top: 0.6, bottom: 0.6, header: 0.3, footer: 0.3 }, printTitlesRow: H + ':' + H };
   ws.headerFooter = { oddHeader: '&L&"Calibri,Bold"' + title.replace(/&/g, '&&') + '&R&D', oddFooter: '&L' + sheetName.replace(/&/g, '&&') + '&CPage &P of &N&R' + meta.replace(/&/g, '&&').slice(0, 60) };
-  void lastCol;
 }
 function xlDashboard(ws, aoa, title, meta) {
   ws.properties.tabColor = { argb: XL.navy };
@@ -1454,7 +1462,7 @@ $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(
 const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
 window.addEventListener('online', () => { net(); scheduleSync(); }); window.addEventListener('offline', net); net();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
-const APP_VERSION = 'v56';
+const APP_VERSION = 'v57';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   const had = !!navigator.serviceWorker.controller; let shown = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
