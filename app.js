@@ -238,7 +238,7 @@ function tableHTML(list) {
       <td><span class="pill ${ct.cls}">${esc(ct.txt.replace('CT ', ''))}</span></td>
       <td>${f ? `<span class="pill bad">${f}</span>` : '<span class="muted">0</span>'}${dupIds.has(a.id) ? ' <span class="pill bad">DUP</span>' : ''}</td>
       <td><span class="pill ${AUDIT[au.k].cls}" title="${esc(issues)}">${esc(AUDIT[au.k].label)}</span></td>
-      <td class="c-q"><button class="qbtn ${a.sighted || a.unrecorded ? 'on' : ''}" data-q="sighted" data-id="${a.id}" ${a.unrecorded ? 'disabled' : ''}>${a.sighted || a.unrecorded ? '&#10003;' : ''} Sighted</button><button class="qbtn ${a.sticker ? 'on' : ''}" data-q="sticker" data-id="${a.id}">${a.sticker ? '&#10003;' : ''} Sticker</button></td>
+      <td class="c-q"><button class="qbtn ${a.sighted || a.unrecorded ? 'on' : ''}" data-q="sighted" data-id="${a.id}" ${a.unrecorded ? 'disabled' : ''}>${a.sighted || a.unrecorded ? '&#10003;' : ''} Sighted</button><button class="qbtn ${a.sticker ? 'on' : ''}" data-q="sticker" data-id="${a.id}">${a.sticker ? '&#10003;' : ''} Sticker</button><button class="qbtn" data-wa="${a.id}" title="Send this asset on WhatsApp">WhatsApp</button></td>
     </tr>`;
   }).join('');
   return `<div class="tblwrap"><table class="atbl"><thead><tr><th></th><th>Asset</th><th>Plate</th><th>Type</th><th>Description</th><th>Site / dept</th><th>Status</th><th>CT</th><th>Faults</th><th>Site check</th><th>Quick</th></tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -265,11 +265,12 @@ function cardHTML(a) {
       ${au.issues.length && au.k !== 'ghost' ? `<span class="card-desc t-warn">${esc(au.issues.join(', '))}</span>` : ''}
       ${au.k === 'ghost' && a.unaccReason ? `<span class="card-desc">${esc(a.unaccReason)}</span>` : ''}
     </button>
-    <div class="quick"><button class="qbtn ${a.sighted || a.unrecorded ? 'on' : ''}" data-q="sighted" data-id="${a.id}" ${a.unrecorded ? 'disabled' : ''}>${a.sighted || a.unrecorded ? '&#10003; Sighted' : 'Sighted?'}</button><button class="qbtn ${a.sticker ? 'on' : ''}" data-q="sticker" data-id="${a.id}">${a.sticker ? '&#10003; GCF sticker' : 'GCF sticker?'}</button></div></div>`;
+    <div class="quick"><button class="qbtn ${a.sighted || a.unrecorded ? 'on' : ''}" data-q="sighted" data-id="${a.id}" ${a.unrecorded ? 'disabled' : ''}>${a.sighted || a.unrecorded ? '&#10003; Sighted' : 'Sighted?'}</button><button class="qbtn ${a.sticker ? 'on' : ''}" data-q="sticker" data-id="${a.id}">${a.sticker ? '&#10003; GCF sticker' : 'GCF sticker?'}</button><button class="qbtn" data-wa="${a.id}">WhatsApp</button></div></div>`;
 }
 $('#q').addEventListener('input', e => { ui.q = e.target.value; const keep = e.target.selectionStart; renderRegister(); const q = $('#q'); q.focus(); q.setSelectionRange(keep, keep); });
 $('#statusFilter').addEventListener('change', e => { ui.status = e.target.value; renderRegister(); });
 $('#list').addEventListener('click', e => {
+  const wa = e.target.closest('[data-wa]'); if (wa) { const a = S.assets.find(x => x.id === wa.dataset.wa); if (a) sendOne(a); return; }
   const q = e.target.closest('[data-q]');
   if (q) {
     const a = S.assets.find(x => x.id === q.dataset.id); if (!a) return;
@@ -314,7 +315,7 @@ function openForm(id, ro) {
   $$('.view').forEach(v => v.hidden = v.id !== 'view-form');
   $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.go === 'form'));
   $('#formTitle').textContent = ro ? 'View ' + idLabel(draft) : editing ? 'Edit ' + idLabel(draft) : 'Add asset';
-  $('#delBtn').hidden = !editing;
+  $('#delBtn').hidden = !editing; $('#waBtn').hidden = !editing;
   $('#saveAdd').hidden = editing;
   fillSelect($('#f-cat'), CATS, draft.cat);
   fillSelect($('#f-status'), STATUSES, draft.status);
@@ -564,6 +565,7 @@ function showDupLive(cf) { const n = $('#dupNote'); if (!cf.length && !n) return
 $('#form').addEventListener('submit', e => { e.preventDefault(); if (commit()) { toast('Asset saved'); draft = null; go('register'); } });
 $('#saveAdd').onclick = () => { if (commit()) { toast('Saved. Add the next one.'); openForm(null); } };
 $('#formCancel').onclick = () => { draft = null; go('register'); };
+$('#waBtn').onclick = () => { if (draft) sendOne(draft); };
 $('#delBtn').onclick = () => {
   if (!confirm('Delete ' + idLabel(draft) + '? This cannot be undone.')) return;
   S.tomb.push({ id: draft.id, t: new Date().toISOString() }); S.assets = S.assets.filter(a => a.id !== draft.id); S.sel = S.sel.filter(x => x !== draft.id); save(); scheduleSync(); draft = null; toast('Asset deleted'); go('register');
@@ -922,6 +924,18 @@ function reportText() {
   return L.join('\n');
 }
 
+function oneText(a) {
+  const f = faultsOf(a), n = (a.notes || '').trim(), d = docStats(a), sh = r => DOC_SHORT[r.t] || r.t;
+  const L = [`*${a.cat}: ${[a.gcfNo, a.internalNo].filter(Boolean).join(' / ') || '-'}*`, `Reg: ${a.plate || '-'}${a.description ? ' | ' + a.description : ''}`, `Status: ${a.status}${a.site ? ' | ' + a.site : ''}`];
+  if (a.ctExpiry) L.push(`CT: ${a.ctNo ? a.ctNo + ', ' : ''}expires ${fmtDate(a.ctExpiry)}`); else L.push('CT: not recorded');
+  L.push('', '*Issues*'); if (f.length) f.forEach(x => L.push(`- ${x.item}${x.note ? ': ' + x.note : ''}`)); else L.push(a.status === 'Not inspected' ? '- Not yet inspected' : '- None recorded');
+  if (n) L.push('Note: ' + n.replace(/\s*\n\s*/g, ' '));
+  L.push('', '*Documents*', `Originals ${d.o}/${d.n}, copies ${d.c}/${d.n}`);
+  d.rows.forEach(r => L.push(`- ${sh(r)}: ${r.o ? 'Original' : 'no original'}, ${r.c ? 'copy' : 'no copy'}${r.k === 'expired' ? ', EXPIRED ' + fmtDate(r.date) : r.k === 'soon' ? ', due ' + fmtDate(r.date) : r.k === 'none' ? ', no date' : r.date ? ', exp ' + fmtDate(r.date) : ''}`));
+  L.push('', `${fmtDate(todayISO())}`);
+  return L.join('\n');
+}
+function sendOne(a) { window.open('https://wa.me/?text=' + encodeURIComponent(oneText(a)), '_blank'); }
 function docLine(a) {
   const d = docStats(a), sh = r => DOC_SHORT[r.t] || r.t, mo = d.rows.filter(r => !r.o).map(sh), mc = d.rows.filter(r => !r.c).map(sh), ex = d.rows.filter(r => r.k === 'expired').map(sh), nd = d.rows.filter(r => r.k === 'none').map(sh);
   const p = [`Docs: originals ${d.o}/${d.n}, copies ${d.c}/${d.n}`];
@@ -1440,7 +1454,7 @@ $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(
 const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
 window.addEventListener('online', () => { net(); scheduleSync(); }); window.addEventListener('offline', net); net();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
-const APP_VERSION = 'v55';
+const APP_VERSION = 'v56';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   const had = !!navigator.serviceWorker.controller; let shown = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
