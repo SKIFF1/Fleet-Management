@@ -898,7 +898,7 @@ function reportText() {
   if (sc.has('quick')) CATS.forEach(cat => {
     const l = list.filter(a => a.cat === cat); if (!l.length) return;
     L.push(`*${cat} (${l.length})*`);
-    l.forEach(a => { const q = quickLine(a); L.push(`${q.id} | ${q.plate} | ${q.status} | ${q.iss || (q.status === 'Not inspected' ? 'Not yet inspected' : 'No issues')}`); });
+    l.forEach(a => { const q = quickLine(a); L.push(`${q.id} | ${q.plate} | ${q.status} | ${q.iss || (q.status === 'Not inspected' ? 'Not yet inspected' : 'No issues')}`); L.push('   ' + docLine(a)); });
     L.push('');
   });
   if (sc.has('register')) CATS.forEach(cat => {
@@ -922,9 +922,18 @@ function reportText() {
   return L.join('\n');
 }
 
+function docLine(a) {
+  const d = docStats(a), sh = r => DOC_SHORT[r.t] || r.t, mo = d.rows.filter(r => !r.o).map(sh), mc = d.rows.filter(r => !r.c).map(sh), ex = d.rows.filter(r => r.k === 'expired').map(sh), nd = d.rows.filter(r => r.k === 'none').map(sh);
+  const p = [`Docs: originals ${d.o}/${d.n}, copies ${d.c}/${d.n}`];
+  if (mo.length && mo.length < d.n) p.push('no original: ' + mo.join(', ')); else if (mo.length) p.push('no originals held');
+  if (mc.length && mc.length < d.n) p.push('no copy: ' + mc.join(', '));
+  if (ex.length) p.push('EXPIRED: ' + ex.join(', '));
+  if (nd.length) p.push('no date: ' + nd.join(', '));
+  return p.join(' | ');
+}
 function quickText(list) {
-  const L = [`*Asset status list* - ${S.settings.site || ''} - ${fmtDate(todayISO())}`, `Format: GCF / Internal no | Reg no | Status | Issues and notes`, ''];
-  CATS.forEach(cat => { const l = list.filter(a => a.cat === cat); if (!l.length) return; L.push(`*${cat} (${l.length})*`); l.forEach(a => { const q = quickLine(a); L.push(`${q.id} | ${q.plate} | ${q.status} | ${q.iss || (q.status === 'Not inspected' ? 'Not yet inspected' : 'No issues')}`); }); L.push(''); });
+  const L = [`*Asset status list* - ${S.settings.site || ''} - ${fmtDate(todayISO())}`, `Format: GCF / Internal no | Reg no | Status | Issues and notes, then document status`, ''];
+  CATS.forEach(cat => { const l = list.filter(a => a.cat === cat); if (!l.length) return; L.push(`*${cat} (${l.length})*`); l.forEach(a => { const q = quickLine(a); L.push(`${q.id} | ${q.plate} | ${q.status} | ${q.iss || (q.status === 'Not inspected' ? 'Not yet inspected' : 'No issues')}`); L.push('   ' + docLine(a)); }); L.push(''); });
   return L.join('\n').trim();
 }
 $('#qWhats').onclick = () => { const l = S.sel.length ? S.assets.filter(a => S.sel.includes(a.id)) : filtered(); if (!l.length) return toast('No assets shown'); window.open('https://wa.me/?text=' + encodeURIComponent(quickText(l)), '_blank'); };
@@ -1431,7 +1440,7 @@ $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(
 const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
 window.addEventListener('online', () => { net(); scheduleSync(); }); window.addEventListener('offline', net); net();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
-const APP_VERSION = 'v54';
+const APP_VERSION = 'v55';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   const had = !!navigator.serviceWorker.controller; let shown = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
