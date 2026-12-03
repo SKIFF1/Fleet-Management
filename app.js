@@ -1191,7 +1191,7 @@ $('#importFile').addEventListener('change', async e => {
 
 /* ---------- manual document checklist (printable Excel) ---------- */
 const MC_SETS = {
-  'Truck': ['Carte rose', 'Insurance', 'Parking', 'Vignette', 'Immatriculation'],
+  'Truck': ['Carte rose', 'Insurance', 'Controle Technique', 'Parking', 'Vignette', 'Immatriculation'],
   'Light vehicle': ['Insurance', 'Controle Technique', 'Immatriculation', 'Carte rose', 'Vignette'],
   'Trailer': ['Route authorization', 'Insurance', 'Controle Technique', 'Stationnement (Parking)', 'Vignette', 'Immatriculation']
 };
@@ -1585,7 +1585,7 @@ $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(
 const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
 window.addEventListener('online', () => { net(); scheduleSync(); }); window.addEventListener('offline', net); net();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
-const APP_VERSION = 'v64';
+const APP_VERSION = 'v65';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   const had = !!navigator.serviceWorker.controller; let shown = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
