@@ -922,6 +922,12 @@ function reportText() {
   return L.join('\n');
 }
 
+function quickText(list) {
+  const L = [`*Asset status list* - ${S.settings.site || ''} - ${fmtDate(todayISO())}`, `Format: GCF / Internal no | Reg no | Status | Issues and notes`, ''];
+  CATS.forEach(cat => { const l = list.filter(a => a.cat === cat); if (!l.length) return; L.push(`*${cat} (${l.length})*`); l.forEach(a => { const q = quickLine(a); L.push(`${q.id} | ${q.plate} | ${q.status} | ${q.iss || (q.status === 'Not inspected' ? 'Not yet inspected' : 'No issues')}`); }); L.push(''); });
+  return L.join('\n').trim();
+}
+$('#qWhats').onclick = () => { const l = S.sel.length ? S.assets.filter(a => S.sel.includes(a.id)) : filtered(); if (!l.length) return toast('No assets shown'); window.open('https://wa.me/?text=' + encodeURIComponent(quickText(l)), '_blank'); };
 $('#rPrint').onclick = () => window.print();
 $('#rWhats').onclick = async () => {
   const text = reportText();
@@ -1425,7 +1431,7 @@ $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(
 const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
 window.addEventListener('online', () => { net(); scheduleSync(); }); window.addEventListener('offline', net); net();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
-const APP_VERSION = 'v53';
+const APP_VERSION = 'v54';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   const had = !!navigator.serviceWorker.controller; let shown = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
