@@ -1186,6 +1186,43 @@ $('#importFile').addEventListener('change', async e => {
 });
 
 
+
+/* ---------- update status etc. from an edited Excel report ---------- */
+$('#statusFile').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  if (!canEdit()) return toast('Your role cannot update assets.');
+  if (!window.XLSX) return toast('Excel library not loaded. Reload the app.');
+  try {
+    const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
+    const norm = v => String(v == null ? '' : v).trim(), low = v => norm(v).toLowerCase().replace(/\s+/g, '');
+    const yes = v => /^y/i.test(norm(v));
+    const changes = []; let rowsSeen = 0, unmatched = 0;
+    ['Trucks', 'Light vehicles', 'Trailers'].forEach(sn => {
+      const ws = wb.Sheets[sn]; if (!ws) return;
+      const grid = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
+      const hi = grid.findIndex((r, i) => i < 10 && r.includes('Status') && (r.includes('GCF No') || r.includes('Plate'))); if (hi < 0) return;
+      const H = grid[hi], ix = n => H.indexOf(n);
+      grid.slice(hi + 1).forEach(r => {
+        const gcf = norm(r[ix('GCF No')]), int = norm(r[ix('Internal No')]), plate = norm(r[ix('Plate')]); if (!gcf && !int && !plate) return; rowsSeen++;
+        const a = S.assets.find(x => low(x.gcfNo) === low(gcf) && low(x.internalNo) === low(int) && (gcf || int)) || (plate && S.assets.find(x => low(x.plate) === low(plate)));
+        if (!a) { unmatched++; return; }
+        const ch = {};
+        const st = norm(r[ix('Status')]); if (st && STATUSES.includes(st) && st !== a.status) ch.status = st;
+        if (ix('Sighted on site') >= 0 && norm(r[ix('Sighted on site')])) { const v = yes(r[ix('Sighted on site')]); if (v !== !!a.sighted) { ch.sighted = v; ch.sightedDate = v ? todayISO() : ''; } }
+        if (ix('GCF sticker applied') >= 0 && norm(r[ix('GCF sticker applied')])) { const v = yes(r[ix('GCF sticker applied')]); if (v !== !!a.sticker) ch.sticker = v; }
+        const nt = norm(r[ix('Notes')]); if (ix('Notes') >= 0 && nt && nt !== norm(a.notes)) ch.notes = nt;
+        if (Object.keys(ch).length) changes.push({ a, ch });
+      });
+    });
+    if (!rowsSeen) return toast('No Trucks, Light vehicles or Trailers sheets found. Use a report exported from this app.');
+    const m = $('#modal'); m.hidden = false;
+    const desc = ({ a, ch }) => `<li><b>${esc(idLabel(a))}</b>${a.plate ? ' ' + esc(a.plate) : ''}: ${[ch.status && `status ${esc(a.status)} &rarr; <b>${esc(ch.status)}</b>`, ch.sighted !== undefined && `sighted ${ch.sighted ? 'Yes' : 'No'}`, ch.sticker !== undefined && `GCF sticker ${ch.sticker ? 'Yes' : 'No'}`, ch.notes && 'notes changed'].filter(Boolean).join(', ')}</li>`;
+    m.innerHTML = `<div class="box"><h3>Update from Excel</h3><p>${changes.length} asset${changes.length === 1 ? '' : 's'} will change${unmatched ? `, ${unmatched} row${unmatched === 1 ? '' : 's'} not matched and skipped` : ''}.</p>${changes.length ? `<ul class="chglist" style="max-height:40vh;overflow:auto;padding-left:18px">${changes.slice(0, 60).map(desc).join('')}${changes.length > 60 ? `<li>and ${changes.length - 60} more</li>` : ''}</ul>` : ''}<div class="row">${changes.length ? '<button class="btn primary" id="stApply">Apply changes</button>' : ''}<button class="btn" id="stNo">Cancel</button></div></div>`;
+    $('#stNo').onclick = closeModal;
+    if ($('#stApply')) $('#stApply').onclick = () => { const now = new Date().toISOString(); changes.forEach(({ a, ch }) => { Object.assign(a, ch); a.updated = now; }); save(); scheduleSync(); closeModal(); renderRegister(); toast(`${changes.length} asset${changes.length === 1 ? '' : 's'} updated`); };
+  } catch (err) { toast('Could not read that file.'); }
+});
+
 /* ---------- cloud sync (Supabase) ---------- */
 const DB_KEY = 'assetRegister.db', DEFAULT_DB = { url: 'https://eyktpsogyhptxzcizrwn.supabase.co', key: 'sb_publishable_K73DXgOo181KCCCOYhxuNQ_guSTtpuz', name: 'Main database' };
 let DB = DEFAULT_DB;
@@ -1481,7 +1518,7 @@ $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(
 const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
 window.addEventListener('online', () => { net(); scheduleSync(); }); window.addEventListener('offline', net); net();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
-const APP_VERSION = 'v58';
+const APP_VERSION = 'v59';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   const had = !!navigator.serviceWorker.controller; let shown = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
