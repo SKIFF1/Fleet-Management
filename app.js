@@ -792,9 +792,8 @@ function ctRegisterHTML(list) {
 
 /* ---------- document register (originals and copies held, per asset) ---------- */
 const DOC_NODATE = ['Registration (carte grise)', "Demande d'immatriculation"];
-const DN = t => t === 'Registration (carte grise)' ? 'Carte rose' : t === "Demande d'immatriculation" ? 'Immatriculation' : t === 'Transport route authorization' ? 'Route authorization' : t === 'Carte de stationnement' ? 'Stationnement (Parking)' : t === 'Vignette (impôt + TSCR)' ? 'Vignette' : t;
-const docTypesOf = a => a.cat === 'Trailer' ? ["Demande d'immatriculation", 'Transport route authorization', 'Insurance', 'Controle Technique', 'Carte de stationnement', 'Vignette (impôt + TSCR)']
-  : ['Registration (carte grise)', "Demande d'immatriculation", 'Transport route authorization', 'Insurance', 'Controle Technique'].concat(a.cat === 'Truck' ? ['Carte de stationnement'] : [], ['Vignette (impôt + TSCR)']);
+const DN = t => t === 'Registration (carte grise)' ? 'Carte rose (Immatriculation)' : t === "Demande d'immatriculation" ? 'Carte rose (Immatriculation)' : t === 'Transport route authorization' ? 'Route authorization' : t === 'Carte de stationnement' ? 'Stationnement (Parking)' : t === 'Vignette (impôt + TSCR)' ? 'Vignette' : t;
+const docTypesOf = a => ['Registration (carte grise)', 'Transport route authorization', 'Insurance', 'Controle Technique'].concat(a.cat === 'Light vehicle' ? [] : ['Carte de stationnement'], ['Vignette (impôt + TSCR)']);
 const DOC_SHORT = { 'Registration (carte grise)': 'Carte rose', "Demande d'immatriculation": 'Immatriculation', 'Transport route authorization': 'Route auth.', 'Insurance': 'Insurance', 'Controle Technique': 'CT', 'Carte de stationnement': 'Stationnement', 'Vignette (impôt + TSCR)': 'Vignette' };
 const dhOf = (a, t) => (a.dh && a.dh[t]) || {};
 function docDateOf(a, t) {
@@ -1589,7 +1588,7 @@ $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(
 const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
 window.addEventListener('online', () => { net(); scheduleSync(); }); window.addEventListener('offline', net); net();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
-const APP_VERSION = 'v68';
+const APP_VERSION = 'v69';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   const had = !!navigator.serviceWorker.controller; let shown = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -1608,6 +1607,7 @@ window.AR = {
 };
 
 /* ---------- start ---------- */
+S.assets.forEach(a => { const dm = a.dh && a.dh["Demande d'immatriculation"]; if (dm) { const r = a.dh['Registration (carte grise)'] || {}; a.dh['Registration (carte grise)'] = { o: !!(r.o || dm.o), c: !!(r.c || dm.c), v: !!(r.v || dm.v) }; delete a.dh["Demande d'immatriculation"]; } });
 S.assets.forEach(a => { const c = a.dh && a.dh['Controle Technique']; if (c && c.c && !a.inFolder) a.inFolder = true; });
 gate();
 go('register');
