@@ -792,10 +792,10 @@ function ctRegisterHTML(list) {
 
 /* ---------- document register (originals and copies held, per asset) ---------- */
 const DOC_NODATE = ['Registration (carte grise)', "Demande d'immatriculation"];
-const DN = t => t === 'Registration (carte grise)' ? "Certificat d'immatriculation (carte rose)" : t;
-const docTypesOf = a => a.cat === 'Trailer' ? ["Demande d'immatriculation", 'Transport route authorization', 'Insurance', 'Controle Technique', 'Vignette (impôt + TSCR)']
-  : ['Registration (carte grise)'].concat(a.cat === 'Light vehicle' ? [] : ['Transport route authorization'], ['Insurance', 'Controle Technique'], a.cat === 'Truck' ? ['Carte de stationnement'] : [], ['Vignette (impôt + TSCR)']);
-const DOC_SHORT = { 'Registration (carte grise)': 'Carte rose', "Demande d'immatriculation": 'Demande', 'Transport route authorization': 'Route auth.', 'Insurance': 'Insurance', 'Controle Technique': 'CT', 'Carte de stationnement': 'Stationnement', 'Vignette (impôt + TSCR)': 'Vignette' };
+const DN = t => t === 'Registration (carte grise)' ? 'Carte rose' : t === "Demande d'immatriculation" ? 'Immatriculation' : t === 'Transport route authorization' ? 'Route authorization' : t === 'Carte de stationnement' ? 'Stationnement (Parking)' : t === 'Vignette (impôt + TSCR)' ? 'Vignette' : t;
+const docTypesOf = a => a.cat === 'Trailer' ? ["Demande d'immatriculation", 'Transport route authorization', 'Insurance', 'Controle Technique', 'Carte de stationnement', 'Vignette (impôt + TSCR)']
+  : ['Registration (carte grise)', "Demande d'immatriculation", 'Transport route authorization', 'Insurance', 'Controle Technique'].concat(a.cat === 'Truck' ? ['Carte de stationnement'] : [], ['Vignette (impôt + TSCR)']);
+const DOC_SHORT = { 'Registration (carte grise)': 'Carte rose', "Demande d'immatriculation": 'Immatriculation', 'Transport route authorization': 'Route auth.', 'Insurance': 'Insurance', 'Controle Technique': 'CT', 'Carte de stationnement': 'Stationnement', 'Vignette (impôt + TSCR)': 'Vignette' };
 const dhOf = (a, t) => (a.dh && a.dh[t]) || {};
 function docDateOf(a, t) {
   if (DOC_NODATE.includes(t)) return '';
@@ -806,11 +806,11 @@ function docInfo(a, t) {
   const d = date ? daysTo(date) : null;
   const k = nd ? 'nd' : !date ? 'none' : d < 0 ? 'expired' : d <= 30 ? 'soon' : 'ok';
   const txt = nd ? '' : !date ? 'No date' : d < 0 ? `Expired ${-d} d ago` : `${fmtDate(date)} · ${d} d`;
-  return { t, date, d, k, txt, o: !!h.o, c: t === 'Controle Technique' ? !!a.inFolder : !!h.c, cls: k === 'expired' || k === 'none' ? 'bad' : k === 'soon' ? 'warn' : k === 'ok' ? 'ok' : 'mute' };
+  return { t, date, d, k, txt, o: !!h.o, v: !!h.v, c: t === 'Controle Technique' ? !!a.inFolder : !!h.c, cls: k === 'expired' || k === 'none' ? 'bad' : k === 'soon' ? 'warn' : k === 'ok' ? 'ok' : 'mute' };
 }
 function docStats(a) {
   const rows = docTypesOf(a).map(t => docInfo(a, t));
-  return { rows, n: rows.length, o: rows.filter(r => r.o).length, c: rows.filter(r => r.c).length, complete: rows.every(r => r.o && r.c), bad: rows.filter(r => r.k === 'expired' || r.k === 'none').length };
+  return { rows, n: rows.length, o: rows.filter(r => r.o).length, c: rows.filter(r => r.c).length, v: rows.filter(r => r.v).length, complete: rows.every(r => r.o && r.c), bad: rows.filter(r => r.k === 'expired' || r.k === 'none').length };
 }
 const dui = { q: '', cat: 'All', f: 'All', open: new Set() };
 function renderDocs() {
@@ -818,23 +818,24 @@ function renderDocs() {
   const rw = canEdit();
   const all = S.assets.slice().sort((x, y) => idLabel(x).localeCompare(idLabel(y), undefined, { numeric: true }));
   const st = new Map(all.map(a => [a.id, docStats(a)]));
-  const T = all.reduce((t, a) => { const s = st.get(a.id); t.n += s.n; t.o += s.o; t.c += s.c; t.complete += s.complete ? 1 : 0; t.bad += s.bad; return t; }, { n: 0, o: 0, c: 0, complete: 0, bad: 0 });
+  const T = all.reduce((t, a) => { const s = st.get(a.id); t.n += s.n; t.o += s.o; t.c += s.c; t.v += s.v; t.complete += s.complete ? 1 : 0; t.bad += s.bad; return t; }, { n: 0, o: 0, c: 0, v: 0, complete: 0, bad: 0 });
   const q = dui.q.trim().toLowerCase();
   const list = all.filter(a => (dui.cat === 'All' || a.cat === dui.cat) && (dui.f === 'All' || (dui.f === 'complete') === st.get(a.id).complete) && (!q || [a.gcfNo, a.internalNo, a.plate, a.description].some(x => String(x || '').toLowerCase().includes(q))));
   el.innerHTML = `<div class="tiles dash">
       <div class="tile"><b>${T.complete}/${all.length}</b><span>Complete sets</span></div>
       <div class="tile"><b>${T.o}/${T.n}</b><span>Originals held</span></div>
       <div class="tile"><b>${T.c}/${T.n}</b><span>Copies held</span></div>
+      <div class="tile"><b>${T.v}/${T.n}</b><span>Seen on vehicle</span></div>
       <div class="tile ${T.bad ? 'bad' : ''}"><b>${T.bad}</b><span>Expired or no date</span></div></div>
-    <p class="muted">Tick what you physically hold for each asset. Dates come from Timers, so an update there shows here.${rw ? '' : ' View only for your role.'}</p>
+    <p class="muted">Tick what you have verified for each asset: original held, copy held, or seen on the vehicle (for example stuck on the windscreen). Unticked means not yet verified, not missing. Dates come from Timers, so an update there shows here.${rw ? '' : ' View only for your role.'}</p>
     <div class="toolbar"><input id="dq" type="search" placeholder="Search asset, plate, description" value="${esc(dui.q)}" autocomplete="off"></div>
     <div class="chips">${['All', ...CATS].map(c => `<button class="chip ${dui.cat === c ? 'on' : ''}" data-dcat="${c}">${c}</button>`).join('')}${[['All', 'Any'], ['incomplete', 'Incomplete'], ['complete', 'Complete']].map(([v, l]) => `<button class="chip ${dui.f === v ? 'on' : ''}" data-df="${v}">${l}</button>`).join('')}</div>
     <div class="docs-list">${list.length ? list.map(a => {
       const s = st.get(a.id), open = dui.open.has(a.id), pct = s.n ? Math.round((s.o + s.c) / (2 * s.n) * 100) : 0;
-      return `<div class="dcard ${s.complete ? 'ok' : s.bad ? 'bad' : 'warn'}"><button class="dhead" data-dopen="${a.id}"><span class="dt"><b>${esc(idLabel(a))}</b>${a.plate ? `<span class="plate">${esc(a.plate)}</span>` : ''}<span class="muted">${esc(a.cat)}</span></span><span class="dsum">O ${s.o}/${s.n} · C ${s.c}/${s.n}${s.bad ? ` · <b class="t-bad">${s.bad} date${s.bad > 1 ? 's' : ''}</b>` : ''}</span><span class="bar"><i style="width:${pct}%"></i></span></button>
+      return `<div class="dcard ${s.complete ? 'ok' : s.bad ? 'bad' : 'warn'}"><button class="dhead" data-dopen="${a.id}"><span class="dt"><b>${esc(idLabel(a))}</b>${a.plate ? `<span class="plate">${esc(a.plate)}</span>` : ''}<span class="muted">${esc(a.cat)}</span></span><span class="dsum">O ${s.o}/${s.n} · C ${s.c}/${s.n} · V ${s.v}/${s.n}${s.bad ? ` · <b class="t-bad">${s.bad} date${s.bad > 1 ? 's' : ''}</b>` : ''}</span><span class="bar"><i style="width:${pct}%"></i></span></button>
         ${open ? `<div class="dbody">${s.rows.map(r => `<div class="drow"><div class="dn">${esc(DN(r.t))}${r.txt ? `<div class="pill ${r.cls}">${esc(r.txt)}</div>` : ''}</div>
-            <button class="tgl ${r.o ? 'on' : ''}" data-dtg="${a.id}" data-t="${esc(r.t)}" data-k="o" ${rw ? '' : 'disabled'}>${r.o ? '&#10003; ' : ''}Original</button><button class="tgl ${r.c ? 'on' : ''}" data-dtg="${a.id}" data-t="${esc(r.t)}" data-k="c" ${rw ? '' : 'disabled'}>${r.c ? '&#10003; ' : ''}Copy</button></div>`).join('')}
-          <div class="row">${rw ? `<button class="btn" data-dall="${a.id}" data-k="o">All originals</button><button class="btn" data-dall="${a.id}" data-k="c">All copies</button><button class="btn" data-dclr="${a.id}">Clear</button>` : ''}<button class="btn" data-dtim="${a.id}">Open in Timers</button></div></div>` : ''}</div>`;
+            <button class="tgl ${r.o ? 'on' : ''}" data-dtg="${a.id}" data-t="${esc(r.t)}" data-k="o" ${rw ? '' : 'disabled'}>${r.o ? '&#10003; ' : ''}Original</button><button class="tgl ${r.c ? 'on' : ''}" data-dtg="${a.id}" data-t="${esc(r.t)}" data-k="c" ${rw ? '' : 'disabled'}>${r.c ? '&#10003; ' : ''}Copy</button><button class="tgl ${r.v ? 'on' : ''}" data-dtg="${a.id}" data-t="${esc(r.t)}" data-k="v" ${rw ? '' : 'disabled'}>${r.v ? '&#10003; ' : ''}On vehicle</button></div>`).join('')}
+          <div class="row">${rw ? `<button class="btn" data-dall="${a.id}" data-k="o">All originals</button><button class="btn" data-dall="${a.id}" data-k="c">All copies</button><button class="btn" data-dall="${a.id}" data-k="v">All on vehicle</button><button class="btn" data-dclr="${a.id}">Clear</button>` : ''}<button class="btn" data-dtim="${a.id}">Open in Timers</button></div></div>` : ''}</div>`;
     }).join('') : '<div class="empty">No assets match.</div>'}</div>`;
   const qi = $('#dq'); qi.oninput = () => { dui.q = qi.value; const pos = qi.selectionStart; renderDocs(); const n = $('#dq'); n.focus(); n.setSelectionRange(pos, pos); };
   const touch = (a, fn) => { if (!canEdit()) return; a.dh = a.dh || {}; fn(a.dh); a.updated = new Date().toISOString(); save(); scheduleSync(); renderDocs(); };
@@ -849,16 +850,16 @@ function renderDocs() {
 function docRegHTML(list) {
   if (!list.length) return '';
   const rows = list.map(a => ({ a, s: docStats(a) }));
-  const T = rows.reduce((t, { s }) => ({ n: t.n + s.n, o: t.o + s.o, c: t.c + s.c, comp: t.comp + (s.complete ? 1 : 0), bad: t.bad + s.bad }), { n: 0, o: 0, c: 0, comp: 0, bad: 0 });
-  const cell = r => r.t === undefined ? '' : `<td class="dhc"><span class="dh ${r.o ? 'y' : 'n'}">O</span><span class="dh ${r.c ? 'y' : 'n'}">C</span>${r.txt ? `<div class="t-${r.cls}">${esc(r.k === 'none' ? 'No date' : r.date ? fmtDate(r.date) : '')}</div>` : ''}</td>`;
+  const T = rows.reduce((t, { s }) => ({ n: t.n + s.n, o: t.o + s.o, c: t.c + s.c, v: t.v + s.v, comp: t.comp + (s.complete ? 1 : 0), bad: t.bad + s.bad }), { n: 0, o: 0, c: 0, v: 0, comp: 0, bad: 0 });
+  const cell = r => r.t === undefined ? '' : `<td class="dhc"><span class="dh ${r.o ? 'y' : 'n'}">O</span><span class="dh ${r.c ? 'y' : 'n'}">C</span><span class="dh ${r.v ? 'y' : 'n'}">V</span>${r.txt ? `<div class="t-${r.cls}">${esc(r.k === 'none' ? 'No date' : r.date ? fmtDate(r.date) : '')}</div>` : ''}</td>`;
   return `<h4>Document register (originals and copies held)</h4>
-    <div class="sumgrid"><div><b>${T.comp}/${rows.length}</b><span>Complete sets</span></div><div><b>${T.o}/${T.n}</b><span>Originals held</span></div><div><b>${T.c}/${T.n}</b><span>Copies held</span></div><div><b>${T.n - T.o}</b><span>Originals missing</span></div><div><b>${T.bad}</b><span>Expired or no date</span></div></div>
-    <p class="muted">O = original held, C = copy held. Green = held, red = not held. Dates are the expiry dates in Timers.</p>
+    <div class="sumgrid"><div><b>${T.comp}/${rows.length}</b><span>Complete sets</span></div><div><b>${T.o}/${T.n}</b><span>Originals held</span></div><div><b>${T.c}/${T.n}</b><span>Copies held</span></div><div><b>${T.v}/${T.n}</b><span>Seen on vehicle</span></div><div><b>${T.n - T.o}</b><span>Originals not yet verified</span></div><div><b>${T.bad}</b><span>Expired or no date</span></div></div>
+    <p class="muted">O = original held in file, C = copy held in file, V = seen on the vehicle. Green = verified, red = not yet verified (it may still exist). Dates are the expiry dates in Timers.</p>
     ${CATS.map(cat => { const l = rows.filter(r => r.a.cat === cat); if (!l.length) return ''; const cols = [...new Set(l.flatMap(r => docTypesOf(r.a)))]; return `<h5>${esc(cat)} (${l.length})</h5><table class="dtbl"><thead><tr><th>Asset</th><th>Plate</th>${cols.map(c => `<th>${esc(DOC_SHORT[c] || c)}</th>`).join('')}<th>Held</th></tr></thead><tbody>
       ${l.map(({ a, s }) => `<tr><td>${esc(idLabel(a))}</td><td>${esc(a.plate)}</td>${cols.map(c => { const r = s.rows.find(x => x.t === c); return r ? cell(r) : '<td class="dhc muted">n/a</td>'; }).join('')}<td><b class="${s.complete ? 't-ok' : 't-bad'}">${s.o}/${s.n} · ${s.c}/${s.n}</b></td></tr>`).join('')}</tbody></table>`; }).join('')}`;
 }
 function docRows(list) {
-  return list.flatMap(a => docStats(a).rows.map(r => ({ 'GCF No': a.gcfNo, 'Internal No': a.internalNo, 'Plate': a.plate, 'Description': a.description, 'Category': a.cat, 'Document': DN(r.t), 'Original held': r.o ? 'Yes' : 'No', 'Copy held': r.c ? 'Yes' : 'No', 'Expiry date': r.date ? fmtDate(r.date) : '', 'Days left': r.d === null ? '' : r.d, 'Status': r.k === 'nd' ? (r.o || r.c ? 'On file' : 'Not on file') : r.k === 'none' ? 'No date' : r.k === 'expired' ? 'EXPIRED' : r.k === 'soon' ? 'Due within 30 days' : 'Valid' })));
+  return list.flatMap(a => docStats(a).rows.map(r => ({ 'GCF No': a.gcfNo, 'Internal No': a.internalNo, 'Plate': a.plate, 'Description': a.description, 'Category': a.cat, 'Document': DN(r.t), 'Original held': r.o ? 'Yes' : 'No', 'Copy held': r.c ? 'Yes' : 'No', 'Seen on vehicle': r.v ? 'Yes' : 'No', 'Expiry date': r.date ? fmtDate(r.date) : '', 'Days left': r.d === null ? '' : r.d, 'Status': r.k === 'nd' ? (r.o || r.c ? 'On file' : 'Not on file') : r.k === 'none' ? 'No date' : r.k === 'expired' ? 'EXPIRED' : r.k === 'soon' ? 'Due within 30 days' : 'Valid' })));
 }
 
 function reportHTML() {
@@ -958,17 +959,17 @@ function oneText(a) {
   if (a.ctExpiry) L.push(`CT: ${a.ctNo ? a.ctNo + ', ' : ''}expires ${fmtDate(a.ctExpiry)}`); else L.push('CT: not recorded');
   L.push('', '*Issues*'); if (f.length) f.forEach(x => L.push(`- ${x.item}${x.note ? ': ' + x.note : ''}`)); else L.push(a.status === 'Not inspected' ? '- Not yet inspected' : '- None recorded');
   if (n) L.push('Note: ' + n.replace(/\s*\n\s*/g, ' '));
-  L.push('', '*Documents*', `Originals ${d.o}/${d.n}, copies ${d.c}/${d.n}`);
-  d.rows.forEach(r => L.push(`- ${sh(r)}: ${r.o ? 'Original' : 'no original'}, ${r.c ? 'copy' : 'no copy'}${r.k === 'expired' ? ', EXPIRED ' + fmtDate(r.date) : r.k === 'soon' ? ', due ' + fmtDate(r.date) : r.k === 'none' ? ', no date' : r.date ? ', exp ' + fmtDate(r.date) : ''}`));
+  L.push('', '*Documents*', `Originals ${d.o}/${d.n}, copies ${d.c}/${d.n}, on vehicle ${d.v}/${d.n}`);
+  d.rows.forEach(r => L.push(`- ${sh(r)}: ${r.o ? 'Original in file' : 'original not verified'}, ${r.c ? 'copy in file' : 'copy not verified'}${r.v ? ', seen on vehicle' : ''}${r.k === 'expired' ? ', EXPIRED ' + fmtDate(r.date) : r.k === 'soon' ? ', due ' + fmtDate(r.date) : r.k === 'none' ? ', no date' : r.date ? ', exp ' + fmtDate(r.date) : ''}`));
   L.push('', `${fmtDate(todayISO())}`);
   return L.join('\n');
 }
 function sendOne(a) { window.open('https://wa.me/?text=' + encodeURIComponent(oneText(a)), '_blank'); }
 function docLine(a) {
   const d = docStats(a), sh = r => DOC_SHORT[r.t] || r.t, mo = d.rows.filter(r => !r.o).map(sh), mc = d.rows.filter(r => !r.c).map(sh), ex = d.rows.filter(r => r.k === 'expired').map(sh), nd = d.rows.filter(r => r.k === 'none').map(sh);
-  const p = [`Docs: originals ${d.o}/${d.n}, copies ${d.c}/${d.n}`];
-  if (mo.length && mo.length < d.n) p.push('no original: ' + mo.join(', ')); else if (mo.length) p.push('no originals held');
-  if (mc.length && mc.length < d.n) p.push('no copy: ' + mc.join(', '));
+  const p = [`Docs: originals ${d.o}/${d.n}, copies ${d.c}/${d.n}, on vehicle ${d.v}/${d.n}`];
+  if (mo.length && mo.length < d.n) p.push('originals not yet verified: ' + mo.join(', ')); else if (mo.length) p.push('originals not yet verified');
+  if (mc.length && mc.length < d.n) p.push('copies not yet verified: ' + mc.join(', '));
   if (ex.length) p.push('EXPIRED: ' + ex.join(', '));
   if (nd.length) p.push('no date: ' + nd.join(', '));
   return p.join(' | ');
@@ -1197,45 +1198,45 @@ const MC_SETS = {
 };
 const MC_TITLE = { 'Truck': 'Trucks', 'Light vehicle': 'Light vehicles', 'Trailer': 'Trailers' };
 const MC_COL = { 'Truck': 'FF2B5FA8', 'Light vehicle': 'FF2E7D4F', 'Trailer': 'FFB8892B' };
-async function manualChecklist(list) {
+async function manualChecklist(list, filled) {
   await loadScript('exceljs.min.js');
   const m = repMeta(), X = new ExcelJS.Workbook(); X.creator = m.prepared || m.company || 'Fleet and Logistics App'; X.created = new Date(); X.title = 'Document checklist';
   const thin = { style: 'thin', color: { argb: XL.line } }, box = { top: thin, left: thin, bottom: thin, right: thin };
   const med = { style: 'medium', color: { argb: XL.navy } };
   let made = 0;
   CATS.forEach(cat => {
-    const items = list.filter(a => a.cat === cat); if (!items.length || !MC_SETS[cat]) return; made++;
-    const docs = MC_SETS[cat], accent = MC_COL[cat], nDoc = docs.length, firstDoc = 5, lastDoc = firstDoc + nDoc * 2 - 1, notesCol = lastDoc + 1, total = notesCol;
+    const items = list.filter(a => a.cat === cat); if (!items.length) return; made++;
+    const docTy = docTypesOf({ cat }), docs = docTy.map(DN), accent = MC_COL[cat], nDoc = docs.length, firstDoc = 5, lastDoc = firstDoc + nDoc * 3 - 1, notesCol = lastDoc + 1, total = notesCol;
     const ws = X.addWorksheet(MC_TITLE[cat], { views: [{ showGridLines: false, state: 'frozen', ySplit: 6 }], properties: { tabColor: { argb: accent } } });
-    const widths = [5, 19, 14, 24].concat(Array(nDoc * 2).fill(6.8), [34]), wPt = widths.reduce((n, w) => n + (w * 7 + 5) * 0.75, 0), scale = Math.max(50, Math.min(100, Math.floor(798 / wPt * 100) - 2)), RH = 30, HEAD = 140, NOTES = 118, perMax = Math.max(6, Math.floor((520 * 100 / scale - HEAD - NOTES) / RH)), pages = Math.ceil(items.length / perMax), per = Math.ceil(items.length / pages);
+    const widths = [5, 19, 14, 24].concat(Array(nDoc * 3).fill(5.4), [34]), wPt = widths.reduce((n, w) => n + (w * 7 + 5) * 0.75, 0), scale = Math.max(50, Math.min(100, Math.floor(798 / wPt * 100) - 2)), RH = 30, HEAD = 140, NOTES = 118, perMax = Math.max(6, Math.floor((520 * 100 / scale - HEAD - NOTES) / RH)), pages = Math.ceil(items.length / perMax), per = Math.ceil(items.length / pages);
     ws.pageSetup = { paperSize: 9, orientation: 'landscape', scale, horizontalCentered: true, margins: { left: 0.3, right: 0.3, top: 0.5, bottom: 0.55, header: 0.2, footer: 0.25 }, printTitlesRow: '1:6' };
     ws.headerFooter = { oddFooter: `&L&8${(m.company || '').replace(/&/g, '&&')} - Document checklist - ${MC_TITLE[cat]}&C&8Checked by: ______________________   Date: ____________&R&8Page &P of &N` };
     ws.getColumn(1).width = 5; ws.getColumn(2).width = 19; ws.getColumn(3).width = 14; ws.getColumn(4).width = 24;
-    for (let c = firstDoc; c <= lastDoc; c++) ws.getColumn(c).width = 6.8;
+    for (let c = firstDoc; c <= lastDoc; c++) ws.getColumn(c).width = 5.4;
     ws.getColumn(notesCol).width = 34;
     // title band
     ws.mergeCells(1, 1, 1, total); const t = ws.getCell(1, 1); t.value = `DOCUMENT CHECKLIST  -  ${MC_TITLE[cat].toUpperCase()}`; t.font = { name: 'Calibri', size: 18, bold: true, color: { argb: XL.white } }; t.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(1).height = 34;
     for (let c = 1; c <= total; c++) ws.getCell(1, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.navy } };
     ws.mergeCells(2, 1, 2, total); const u = ws.getCell(2, 1); u.value = [m.company, m.site ? 'Site: ' + m.site : '', 'Date: ' + fmtDate(m.date), items.length + ' ' + MC_TITLE[cat].toLowerCase()].filter(Boolean).join('     |     '); u.font = { name: 'Calibri', size: 10.5, color: { argb: XL.white } }; u.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(2).height = 20;
     for (let c = 1; c <= total; c++) ws.getCell(2, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.navy2 } };
-    ws.mergeCells(3, 1, 3, total); const k = ws.getCell(3, 1); k.value = 'O = original held     C = copy held     Tick each box by hand.  Write any problem in Notes (missing, expired, copy to make, who holds it).'; k.font = { name: 'Calibri', size: 9.5, italic: true, color: { argb: 'FF5A6478' } }; k.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(3).height = 18;
+    ws.mergeCells(3, 1, 3, total); const k = ws.getCell(3, 1); k.value = (filled ? 'Ticks come from the app. ' : 'Tick each box by hand. ') + 'O = original held in file     C = copy held in file     V = seen on the vehicle (e.g. stuck on the windscreen).  An empty box means not yet verified, not missing.'; k.font = { name: 'Calibri', size: 9.5, italic: true, color: { argb: 'FF5A6478' } }; k.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(3).height = 18;
     for (let c = 1; c <= total; c++) ws.getCell(3, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.goldSoft } };
     ws.getRow(4).height = 6;
     // group header (row 5) + sub header (row 6)
     ws.getRow(5).height = 44; ws.getRow(6).height = 18;
     const head = (r, c, v, o) => { const x = ws.getCell(r, c); if (v !== null) x.value = v; x.font = { name: 'Calibri', size: o && o.size || 10, bold: true, color: { argb: XL.white } }; x.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true, textRotation: o && o.rot || 0 }; x.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: o && o.fill || accent } }; x.border = { top: thin, left: thin, bottom: thin, right: thin }; };
     ['No.', 'GCF / Internal no', 'Reg no', 'Description'].forEach((h, i) => { ws.mergeCells(5, i + 1, 6, i + 1); head(5, i + 1, h, { fill: XL.navy2 }); head(6, i + 1, null, { fill: XL.navy2 }); });
-    docs.forEach((d, i) => { const c = firstDoc + i * 2; ws.mergeCells(5, c, 5, c + 1); head(5, c, d, { fill: i % 2 ? accent : XL.navy2, size: 9 }); head(5, c + 1, null, { fill: i % 2 ? accent : XL.navy2 }); head(6, c, 'O', { fill: i % 2 ? accent : XL.navy2 }); head(6, c + 1, 'C', { fill: i % 2 ? accent : XL.navy2 }); });
+    docs.forEach((d, i) => { const c = firstDoc + i * 3, fl = i % 2 ? accent : XL.navy2; ws.mergeCells(5, c, 5, c + 2); head(5, c, d, { fill: fl, size: 9 }); head(5, c + 1, null, { fill: fl }); head(5, c + 2, null, { fill: fl }); head(6, c, 'O', { fill: fl }); head(6, c + 1, 'C', { fill: fl }); head(6, c + 2, 'V', { fill: fl }); });
     ws.mergeCells(5, notesCol, 6, notesCol); head(5, notesCol, 'Notes', { fill: XL.navy2 }); head(6, notesCol, null, { fill: XL.navy2 });
     // rows
     items.forEach((a, i) => {
       const r = 7 + i; ws.getRow(r).height = RH; const zebra = i % 2 ? XL.zebra : XL.white;
       const set = (c, v, o) => { const x = ws.getCell(r, c); x.value = v; x.font = { name: 'Calibri', size: o && o.size || 10.5, bold: !!(o && o.bold) }; x.alignment = { horizontal: o && o.h || 'left', vertical: 'middle', wrapText: true, indent: o && o.h ? 0 : 1 }; x.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: zebra } }; x.border = box; };
       set(1, i + 1, { h: 'center', size: 9.5 }); set(2, [a.gcfNo, a.internalNo].filter(Boolean).join(' / ') || '-', { bold: true }); set(3, a.plate || '', { bold: true }); set(4, a.description || '', { size: 9.5 });
-      for (let c = firstDoc; c <= lastDoc; c++) { set(c, '☐', { h: 'center', size: 15 }); ws.getCell(r, c).font = { name: 'Segoe UI Symbol', size: 15, color: { argb: 'FF3A4660' } }; }
-      for (let d = 1; d < nDoc; d++) ws.getCell(r, firstDoc + d * 2).border = Object.assign({}, box, { left: med });
+      for (let c = firstDoc; c <= lastDoc; c++) { const di = Math.floor((c - firstDoc) / 3), ki = (c - firstDoc) % 3, inf = docInfo(a, docTy[di]), on = filled && (ki === 0 ? inf.o : ki === 1 ? inf.c : inf.v); set(c, on ? '☑' : '☐', { h: 'center', size: 14 }); ws.getCell(r, c).font = { name: 'Segoe UI Symbol', size: 14, bold: !!on, color: { argb: on ? 'FF1E7B4B' : 'FF3A4660' } }; }
+      for (let d = 1; d < nDoc; d++) ws.getCell(r, firstDoc + d * 3).border = Object.assign({}, box, { left: med });
       ws.getCell(r, firstDoc).border = Object.assign({}, box, { left: med });
-      set(notesCol, '', {});
+      set(notesCol, filled ? (() => { const st = docStats(a), nv = st.rows.filter(x => !x.o && !x.c && !x.v).map(x => DN(x.t)), ex = st.rows.filter(x => x.k === 'expired').map(x => DN(x.t)); return [nv.length === st.rows.length ? 'Nothing verified yet' : nv.length ? 'Not yet verified: ' + nv.join(', ') : 'All verified', ex.length ? 'EXPIRED: ' + ex.join(', ') : ''].filter(Boolean).join('. '); })() : '', { size: 9 });
       if ((i + 1) % per === 0 && i + 1 < items.length) ws.getRow(r).addPageBreak();
     });
     // notes area
@@ -1251,10 +1252,11 @@ async function manualChecklist(list) {
   });
   if (!made) return toast('No trucks, light vehicles or trailers to list');
   const buf = await X.xlsx.writeBuffer();
-  download(`Document-Checklist-${todayISO()}.xlsx`, new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  download(`Document-Checklist${filled ? '-with-ticks' : ''}-${todayISO()}.xlsx`, new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   toast('Checklist ready: open it and print');
 }
-$('#mcBtn').onclick = () => { const l = S.sel.length ? S.assets.filter(a => S.sel.includes(a.id)) : filtered(); if (!l.length) return toast('No assets shown'); toast('Building checklist...'); manualChecklist(l.slice().sort((a, b) => CATS.indexOf(a.cat) - CATS.indexOf(b.cat) || (a.internalNo || a.gcfNo).localeCompare(b.internalNo || b.gcfNo, undefined, { numeric: true }))).catch(e => toast('Could not build: ' + e.message)); };
+const mcRun = filled => { const l = S.sel.length ? S.assets.filter(a => S.sel.includes(a.id)) : filtered(); if (!l.length) return toast('No assets shown'); toast('Building checklist...'); manualChecklist(l.slice().sort((a, b) => CATS.indexOf(a.cat) - CATS.indexOf(b.cat) || (a.internalNo || a.gcfNo).localeCompare(b.internalNo || b.gcfNo, undefined, { numeric: true })), filled).catch(e => toast('Could not build: ' + e.message)); };
+$('#mcBtn').onclick = () => mcRun(false); $('#mcBtn2').onclick = () => mcRun(true);
 
 /* ---------- update status etc. from an edited Excel report ---------- */
 $('#statusFile').addEventListener('change', async e => {
@@ -1587,7 +1589,7 @@ $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(
 const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
 window.addEventListener('online', () => { net(); scheduleSync(); }); window.addEventListener('offline', net); net();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
-const APP_VERSION = 'v67';
+const APP_VERSION = 'v68';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   const had = !!navigator.serviceWorker.controller; let shown = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
