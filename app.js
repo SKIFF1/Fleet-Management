@@ -1588,7 +1588,7 @@ $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(
 const net = () => $('#netDot').classList.toggle('off', !navigator.onLine);
 window.addEventListener('online', () => { net(); scheduleSync(); }); window.addEventListener('offline', net); net();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
-const APP_VERSION = 'v69';
+const APP_VERSION = 'v70';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   const had = !!navigator.serviceWorker.controller; let shown = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
