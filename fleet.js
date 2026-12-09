@@ -50,7 +50,7 @@
     if (loading) return; loading = true; err = ''; paint();
     try {
       const [vehicles, drivers, dispatches, training, docs] = await Promise.all([
-        get('vehicles?select=id,reg,model,vehicle_type,capacity_t,licence_expiry,insurance_expiry,cof_expiry,status,home_depot&order=reg'),
+        get('vehicles?select=id,reg,model,vehicle_type,capacity_t,licence_expiry,insurance_expiry,cof_expiry,status,home_depot,gcf_no&order=reg'),
         get('drivers?select=*&order=name'),
         get('dispatches?select=*&order=date.desc&limit=400'),
         get('driver_training?select=*&order=next_due_date'),
@@ -80,7 +80,7 @@
   /* ---------- lookups ---------- */
   const veh = id => D.vehicles.find(v => v.id === id);
   const drv = id => D.drivers.find(d => d.id === id);
-  const gcfOf = v => { const a = v && regAsset(v); return a && a.gcfNo && normReg(a.gcfNo) !== normReg(v.reg) ? a.gcfNo : ''; };
+  const gcfOf = v => { if (!v) return ''; const a = regAsset(v), g = v.gcf_no || (a && a.gcfNo) || ''; return g && normReg(g) !== normReg(v.reg) ? g : ''; };
   const vreg = v => v ? (gcfOf(v) ? gcfOf(v) + ' | ' : '') + v.reg : '?';
   const vlabel = v => v ? (vreg(v) + (v.model ? ' ' + v.model : '')) : '?';
   const isTrailer = v => /trailer/i.test(v.vehicle_type || '');
@@ -408,7 +408,7 @@
       act(async () => {
         let n = 0, bad = [];
         for (const a of pick) {
-          try { await rpc('save_vehicle', { p: { reg: regOf(a), model: a.description || '', vehicle_type: TYPE[a.cat] || 'Heavy duty', cof_expiry: a.ctExpiry || '', home_depot: a.site || '', odometer: parseFloat(a.odo) || 0 } }); n++; } catch (e) { bad.push(regOf(a) + ': ' + e.message); }
+          try { await rpc('save_vehicle', { p: { reg: regOf(a), model: a.description || '', vehicle_type: TYPE[a.cat] || 'Heavy duty', cof_expiry: a.ctExpiry || '', home_depot: a.site || '', odometer: parseFloat(a.odo) || 0, gcf_no: a.gcfNo || '' } }); n++; } catch (e) { bad.push(regOf(a) + ': ' + e.message); }
         }
         closeModal(); await loadAll(true);
         toast(bad.length ? `${n} added, ${bad.length} failed: ${bad[0]}`.slice(0, 140) : `${n} vehicles added to the fleet`);
@@ -427,6 +427,19 @@
       let n = 0, bad = [];
       for (const v of list) { try { await rpc('save_vehicle', { p: { id: v.id, reg: v.reg, licence_expiry: v.licence_expiry || '', insurance_expiry: v.insurance_expiry || '', cof_expiry: ctFromReg(v) } }); n++; } catch (e) { bad.push(v.reg + ': ' + e.message); } }
       await loadAll(true); toast(n + ' CT date' + (n === 1 ? '' : 's') + ' updated' + (bad.length ? ', ' + bad.length + ' failed: ' + bad[0] : ''));
+    });
+  }
+  const gcfTodo = () => D.vehicles.filter(v => { const a = regAsset(v); return !v.gcf_no && a && a.gcfNo; });
+  const gcfNone = () => D.vehicles.filter(v => !v.gcf_no && !(regAsset(v) && regAsset(v).gcfNo));
+  function linkGcf() {
+    const list = gcfTodo(), none = gcfNone();
+    const show = () => openModal(`<h3>Vehicles without a GCF number</h3><div class="muted">${none.length} vehicle${none.length === 1 ? '' : 's'} not linked to a register asset that has a GCF number. They show the reg only, which is correct for vehicles that have none. To add one, put the same reg on a register asset and give it a GCF number, then link again.</div><div class="implist">${none.map(v => `<div><b>${esc(v.reg)}</b> ${esc(v.model || '')} <span class="muted">${esc(v.vehicle_type || '')}</span></div>`).join('') || 'None'}</div><div class="row"><button class="btn" id="gcfOk">Close</button></div>`);
+    if (!list.length) { if (none.length) { show(); $('#gcfOk').onclick = closeModal; } else toast('All vehicles already have their GCF numbers'); return; }
+    act(async () => {
+      let n = 0, bad = [];
+      for (const v of list) { try { await rpc('save_vehicle', { p: { id: v.id, reg: v.reg, licence_expiry: v.licence_expiry || '', insurance_expiry: v.insurance_expiry || '', cof_expiry: v.cof_expiry || '', gcf_no: regAsset(v).gcfNo } }); n++; } catch (e) { bad.push(v.reg + ': ' + e.message); } }
+      await loadAll(true); toast(n + ' GCF number' + (n === 1 ? '' : 's') + ' linked' + (bad.length ? ', ' + bad.length + ' failed: ' + bad[0] : ''));
+      const left = gcfNone(); if (left.length) { none.length = 0; left.forEach(x => none.push(x)); show(); $('#gcfOk').onclick = closeModal; }
     });
   }
   function assetTimers() {
@@ -473,7 +486,7 @@
       ${ctBehind().length ? `<div class="banner"><span><b>${ctBehind().length}</b> CT date${ctBehind().length === 1 ? '' : 's'} in the register ${ctBehind().length === 1 ? 'is' : 'are'} newer than the fleet records.</span><button class="link" id="ctSync">Update fleet</button></div>` : ''}
       <input id="tq" type="search" placeholder="Search reg number or name" value="${esc(tQuery || '')}" autocomplete="off">
       <div class="chips">${['All', 'Due', 'Truck', 'Light vehicle', 'Trailer', 'Driver', 'Not set'].map(c => `<button class="chip ${f === c ? 'on' : ''}" data-f="${c}">${c === 'Due' ? 'Due or expired' : c}</button>`).join('')}</div>
-      <div class="row"><button class="btn" id="addTrn">Add training</button><button class="btn" id="addD">Add driver</button><button class="btn" id="addDL">Add drivers (list)</button><button class="btn" id="vDocsT">Documents</button></div>
+      <div class="row"><button class="btn" id="addTrn">Add training</button><button class="btn" id="addD">Add driver</button><button class="btn" id="addDL">Add drivers (list)</button><button class="btn" id="vDocsT">Documents</button><button class="btn" id="gcfLink">GCF numbers${gcfTodo().length ? ' (' + gcfTodo().length + ' to link)' : ''}</button></div>
       <div class="agrp-wrap">${shown.map(g => { const open = tOpen.has(g.key), pct = g.dated ? Math.round(g.n.ok / g.dated * 100) : 0; return `<div class="agrp ${gcls(g.worst)}"><button class="ahead" data-g="${g.key}"><div class="at"><b>${esc(g.who)}</b><span class="muted">${esc(g.g)}${g.sub && g.sub !== g.g ? ' · ' + esc(g.sub) : ''}</span></div><div class="as"><span class="muted">${esc(gsum(g)) || 'no dates'}</span><div class="bar ${gcls(g.worst)}"><i style="width:${pct}%"></i></div></div><span class="chev">${open ? '▾' : '▸'}</span></button>
         ${open ? `<div class="abody">${g.items.map(t => { const idx = all.indexOf(t); return `<div class="trow"><div class="tl"><span>${esc(t.what)}</span><span class="tdt ${t.nodate ? '' : 't-' + t.cls}">${t.date ? esc(fmtDate(t.date)) + ' · ' : ''}${esc(t.txt)}${t.fromReg ? ' · from register' : ''}</span></div>${t.nodate ? '' : `<div class="bar ${t.cls}"><i style="width:${barPct(t)}%"></i></div>`}<button class="link" data-e="${idx}">${t.kind === 'trn' ? 'Update' : t.nodate ? (t.have ? 'Replace' : 'Upload') : 'Set date'}</button></div>`; }).join('')}
           <div class="row">${g.vid ? `<button class="btn" data-vdoc="${g.vid}">Files</button>` : ''}${g.did ? `<button class="btn" data-dedit="${g.did}">Edit driver</button>` : ''}</div></div>` : ''}</div>`; }).join('') || '<div class="muted">Nothing matches. Add vehicles from the register in Trips, or clear the filter.</div>'}</div>`;
@@ -483,6 +496,7 @@
     $$('[data-f]', el).forEach(b => b.onclick = () => { tFilter = b.dataset.f; renderTimers(); });
     $$('[data-g]', el).forEach(b => b.onclick = () => { const k = b.dataset.g; if (tOpen.has(k)) tOpen.delete(k); else tOpen.add(k); renderTimers(); });
     if ($('#ctSync')) $('#ctSync').onclick = syncCt;
+    $('#gcfLink').onclick = linkGcf;
     $('#addD').onclick = () => driverModal(null, renderTimers);
     $('#addDL').onclick = () => bulkDrivers();
     $('#addTrn').onclick = addTraining; $('#vDocsT').onclick = () => vehList('');
