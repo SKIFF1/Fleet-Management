@@ -160,3 +160,6 @@ alter table public.day_plan add constraint day_plan_category_check check (catego
 -- 31 Dec 2026: the asset register (asset_register) feeds assets automatically. Adding, editing or deleting a register
 -- asset adds, updates or hides (assets.on_register = false) the matching asset. History and photos are kept.
 -- Applied to the live database as migration register_to_assets_sync (column assets.register_id, trigger asset_register_sync).
+-- 31 Dec 2026: two-way sync. Changes to assets (status, GCF, plate, internal no, description, category, department, custodian)
+-- and new assets (for example added from Dispatch, Add vehicles) are written back to asset_register, so the register shows them
+-- on its next sync. Applied as migration assets_to_register_sync (trigger assets_sync_register).
