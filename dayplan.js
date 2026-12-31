@@ -275,6 +275,8 @@
         <label class="span2">Trailer<select id="aTr">${vehOptions(a.trailer_id, ['Trailer'], true)}</select></label>
         <label>Day shift driver<select id="aDs">${drvOpts(a.driver_ds_id)}</select></label>
         <label>Night shift driver<select id="aNs">${drvOpts(a.driver_ns_id)}</select></label>
+        <label>New day driver (type name)<input id="aDsN" placeholder="Not in the list yet?"></label>
+        <label>New night driver (type name)<input id="aNsN" placeholder="Not in the list yet?"></label>
         <label class="span2">What it is doing<input id="aAct" list="aActList" value="${esc(a.activity || '')}" placeholder="Maize trip, Planting, Bunker to silo, Workshop"><datalist id="aActList">${[...new Set(P.plan.map(x => x.activity).filter(Boolean))].map(x => `<option value="${esc(x)}">`).join('')}</datalist></label>
         <label>From<input id="aFrom" value="${esc(a.origin || '')}"></label>
         <label>To<input id="aTo" value="${esc(a.destination || '')}"></label>
@@ -291,7 +293,14 @@
     $('#aNo').onclick = closeModal;
     $('#aChk').onclick = () => { const v = $('#aVeh').value; if (!v) return toast('Choose a vehicle first'); closeModal(); openCheck(v); };
     if (id) $('#aDel').onclick = () => { if (!confirm('Delete this assignment?')) return; act(async () => { await api('DELETE', 'day_plan?id=eq.' + id); closeModal(); await loadAll(true); }, 'Deleted'); };
-    $('#aOk').onclick = () => {
+    $('#aOk').onclick = async () => {
+      // typed names that are not drivers yet are created, then selected
+      for (const [inp, sel] of [['#aDsN', '#aDs'], ['#aNsN', '#aNs']]) {
+        const nm = $(inp).value.replace(/\s+/g, ' ').trim(); if (!nm) continue;
+        let d = P.drivers.find(x => x.name.toLowerCase() === nm.toLowerCase());
+        if (!d) { try { const r = await api('POST', 'drivers', { name: nm }); d = Array.isArray(r) ? r[0] : r; P.drivers.push(d); } catch (e) { return toast('Could not add driver: ' + e.message); } }
+        if (d) { if (![...$(sel).options].some(o => o.value === d.id)) $(sel).add(new Option(d.name, d.id)); $(sel).value = d.id; }
+      }
       const num = s => $(s).value || null, cat = $('#aCat').value;
       const body = { plan_date: date, category: cat, vehicle_id: num('#aVeh'), trailer_id: num('#aTr'), driver_ds_id: num('#aDs'), driver_ns_id: num('#aNs'), activity: $('#aAct').value.trim(), origin: $('#aFrom').value.trim(), destination: $('#aTo').value.trim(), km: $('#aKm').value === '' ? null : +$('#aKm').value, request_ref: $('#aRef').value.trim(), requested_by: $('#aBy').value.trim(), notes: $('#aNotes').value.trim() };
       if (!body.vehicle_id && !body.activity) return toast('Choose a vehicle, or say what it is (for example Service truck).');
@@ -315,6 +324,28 @@
     });
   }
 
+  // Read driver names (and optional phone) from .xlsx or .csv/.txt
+  async function readDriverFile(f) {
+    let grid = [];
+    if (/\.xlsx$/i.test(f.name)) {
+      await loadScript('exceljs.min.js');
+      const wb = new ExcelJS.Workbook(); await wb.xlsx.load(await f.arrayBuffer());
+      const ws = wb.worksheets[0]; if (!ws) return [];
+      ws.eachRow({ includeEmpty: false }, row => { const r = []; row.eachCell({ includeEmpty: true }, (c, i) => { r[i - 1] = (c.text || '').toString().trim(); }); grid.push(r); });
+    } else {
+      const txt = await f.text(), d = txt.includes('\t') ? '\t' : txt.includes(';') && !txt.includes(',') ? ';' : ',';
+      grid = txt.split(/\r?\n/).filter(l => l.trim()).map(l => l.split(d).map(x => x.replace(/^"|"$/g, '').trim()));
+    }
+    if (!grid.length) return [];
+    const head = grid[0].map(x => (x || '').toLowerCase());
+    let nc = head.findIndex(h => /^(driver|driver name|drivers|name|names|full name)$/.test(h)), pc = head.findIndex(h => /phone|mobile|cell|tel/.test(h));
+    const hasHead = nc >= 0 || pc >= 0 || head.some(h => /^(driver|name)/.test(h));
+    if (nc < 0) nc = 0;
+    const out = [], seen = new Set();
+    grid.slice(hasHead ? 1 : 0).forEach(r => { const name = (r[nc] || '').replace(/\s+/g, ' ').trim(); if (!name || name.length > 80 || seen.has(name.toLowerCase())) return; seen.add(name.toLowerCase()); out.push({ name, phone: pc >= 0 ? (r[pc] || '').trim() : '' }); });
+    return out;
+  }
+
   /* ---------- vehicles and drivers setup ---------- */
   function openSetup() {
     openModal(`<h3>Add vehicles or drivers</h3>
@@ -322,7 +353,10 @@
       <div class="grid"><label>Type<select id="nvT"><option>Horse</option><option>Rigid</option><option>Light vehicle</option><option>Trailer</option></select></label>
       <label>GCF no<input id="nvG"></label><label>Plate<input id="nvR"></label><label>Model<input id="nvM"></label></div>
       <div class="row"><button class="btn primary" id="nvOk" type="button">Add vehicle</button></div>
-      <label class="span2">Drivers, one name per line<textarea id="ndL" rows="4" style="width:100%"></textarea></label>
+      <h4>Drivers</h4>
+      <label class="span2">Import from Excel or CSV (names in column A or a column headed Name or Driver; optional Phone)<input id="ndF" type="file" accept=".xlsx,.csv,.txt"></label>
+      <div class="muted" id="ndPrev"></div>
+      <label class="span2">Or type names, one per line<textarea id="ndL" rows="4" style="width:100%"></textarea></label>
       <div class="row"><button class="btn primary" id="ndOk" type="button">Add drivers</button><button class="btn" id="sNo" type="button">Close</button></div>`);
     $('#sNo').onclick = closeModal;
     $('#nvOk').onclick = () => act(async () => {
@@ -330,9 +364,19 @@
       await api('POST', 'assets', { category: t === 'Trailer' ? 'Trailer' : t === 'Light vehicle' ? 'Light vehicle' : 'Truck', gcf_no: g, plate: r, description: $('#nvM').value.trim(), truck_kind: t === 'Horse' || t === 'Rigid' ? t : null });
       await loadAll(true); openSetup();
     }, 'Vehicle added');
+    let imported = [];
+    const known = n => P.drivers.some(d => d.name.toLowerCase() === n.toLowerCase());
+    $('#ndF').onchange = async e => {
+      const f = e.target.files[0]; if (!f) return; imported = [];
+      try { imported = await readDriverFile(f); } catch (er) { $('#ndPrev').textContent = 'Could not read that file: ' + er.message; return; }
+      const fresh = imported.filter(r => !known(r.name));
+      $('#ndPrev').textContent = imported.length ? `${imported.length} names found, ${fresh.length} new, ${imported.length - fresh.length} already in the app. Press Add drivers.` : 'No names found in that file.';
+    };
     $('#ndOk').onclick = () => act(async () => {
-      const names = $('#ndL').value.split('\n').map(x => x.trim()).filter(Boolean).filter(n => !P.drivers.some(d => d.name.toLowerCase() === n.toLowerCase())); if (!names.length) throw new Error('No new names');
-      await api('POST', 'drivers', names.map(name => ({ name }))); await loadAll(true); openSetup();
+      const seen = new Set(), rows = [];
+      imported.concat($('#ndL').value.split('\n').map(x => ({ name: x.trim() }))).forEach(r => { const k = (r.name || '').toLowerCase(); if (!k || seen.has(k) || known(r.name)) return; seen.add(k); rows.push(r.phone ? { name: r.name, phone: r.phone } : { name: r.name }); });
+      if (!rows.length) throw new Error('No new names');
+      await api('POST', 'drivers', rows); await loadAll(true); toast(rows.length + ' drivers added'); openSetup();
     }, 'Drivers added');
   }
 

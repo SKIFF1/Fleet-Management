@@ -28,3 +28,4 @@ The Plan, Faults and Papers screens use the **fleet-manager-pro** Supabase proje
 - Report centre: 20 reports, each printable or exportable to Excel, with asset photos optional.
 - Database: `phase2_dayplan.sql` holds the migrations. At the moment anon access is open on the new tables; revoke it once login is confirmed (see the end of that file).
 - **Backup**: Home, "Backup everything" downloads every table as one Excel workbook plus a JSON file (photos kept as links).
+- **Drivers**: Dispatch, "Add vehicles or drivers", Import from Excel/CSV (column A or a Name/Driver column, optional Phone); duplicates skipped. In an assignment you can also type a new driver name and it is created on save.
