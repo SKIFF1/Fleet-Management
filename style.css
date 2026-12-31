@@ -680,3 +680,23 @@ table.mini th, table.dp-tbl th { background: #0f2547; color: #dbe7fb; text-trans
   .tabs .grp { display: block; padding: 14px 18px 4px; font-size: 10.5px; letter-spacing: .09em; text-transform: uppercase; color: #6f87b3; font-weight: 700; }
   #menuSheet { display: none !important; }
 }
+
+/* ---- Dispatch washing card ---- */
+.dp-wc { padding: 10px 12px; }
+.dp-wc .wc-h { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.dp-wc .wc-h > b { font-size: 15px; }
+.dp-wc .wc-sum { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.wc-c { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 99px; background: #eef2f8; color: #34425a; }
+.wc-c i { width: 8px; height: 8px; border-radius: 50%; background: #8a94a3; }
+.wc-c.bad i { background: #d93025; box-shadow: 0 0 6px #d93025; } .wc-c.warn i { background: #e69500; box-shadow: 0 0 6px #e69500; } .wc-c.info i { background: #19a7e8; box-shadow: 0 0 6px #19a7e8; } .wc-c.good i { background: #1e9e4a; box-shadow: 0 0 6px #1e9e4a; }
+.wc-bar { height: 7px; border-radius: 99px; background: #e3e9f3; margin: 8px 0 4px; overflow: hidden; }
+.wc-bar span { display: block; height: 100%; background: linear-gradient(90deg, #19a7e8, #1e9e4a); border-radius: 99px; }
+.wc-g h5 { margin: 10px 0 5px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: #5b6573; }
+.wc-g h5 span { background: #e3e9f3; border-radius: 99px; padding: 0 7px; margin-left: 4px; font-weight: 700; }
+.wc-g h5.bad { color: #b3261e; } .wc-g h5.warn { color: #a86a00; } .wc-g h5.info { color: #0b6fa0; } .wc-g h5.good { color: #17773a; }
+.wc-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.wc-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 4px 4px 9px; border-radius: 6px; border: 1px solid #d7dbe1; border-left-width: 4px; background: #fff; font-size: 12.5px; }
+.wc-pill small { color: #5b6573; font-size: 11px; }
+.wc-pill.bad { border-left-color: #d93025; background: #fdf3f2; } .wc-pill.warn { border-left-color: #e69500; background: #fff8e8; } .wc-pill.info { border-left-color: #19a7e8; background: #f1f9fe; } .wc-pill.good { border-left-color: #1e9e4a; background: #f0faf3; padding-right: 9px; }
+.wc-pill button { border: 1px solid #b8c2d3; background: #fff; border-radius: 5px; min-width: 30px; min-height: 28px; font-size: 14px; color: #17773a; font-weight: 700; }
+.wc-pill button:active { background: #d9f2e2; }

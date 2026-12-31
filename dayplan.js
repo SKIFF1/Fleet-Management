@@ -174,7 +174,7 @@
       <div class="tile ${unavail ? 'warn' : ''}"><b>${unavail}</b><span>Off, sick, absent</span></div>
       <div class="tile ${w.length ? 'bad' : 'good'}"><b>${w.length}</b><span>Warnings</span></div>
     </div>
-    ${washDue().length ? `<div class="fc warnbox">&#129532; Wash due: ${washDue().map(x => esc(vlabel(x.v)) + (x.late > 0 ? ' (' + x.late + 'd late)' : ' (today)')).join(', ')}</div>` : ''}
+    ${washCard()}
     ${w.length ? `<div class="fc warnbox">${w.map(x => `<div>&#9888; ${esc(x)}</div>`).join('')}</div>` : ''}
     <div class="row">
       <button class="btn primary" id="dpAdd" type="button">Add assignment</button>
@@ -234,6 +234,9 @@
     $('#dpConfAll').onclick = confirmAll;
     $('#dpLog').onclick = openLog;
     $('#dpWash').onclick = openWash;
+    $$('[data-wc]').forEach(b => b.onclick = () => act(async () => { await logWash(b.dataset.wc, todayISO()); await loadAll(true); }, 'Washed today'));
+    const wa = $('#wcAll'); if (wa) wa.onclick = () => { wcAll = !wcAll; paint(); };
+    const wl = $('#wcLog'); if (wl) wl.onclick = () => { mTab = 'Wash log'; wlDay = todayISO(); goto('maint'); };
     $$('[data-conf]', el).forEach(b => b.onclick = () => confirmOne(+b.dataset.conf));
     $('#dpCp').onclick = copyWa;
     $('#dpKinds').onclick = openKinds;
@@ -678,30 +681,76 @@
     if ((P.wash || []).some(w => w.vehicle_id === vid)) await api('PATCH', 'wash_plan?vehicle_id=eq.' + vid, { last_washed: last });
   }
   const washDays = vid => (P.wlog || []).filter(x => x.vehicle_id === vid).map(x => x.wash_date);
+  // Dispatch washing card: counts first, then only the assets that need action, colour coded.
+  let wcAll = false;
+  function washCard() {
+    const rows = P.vehicles.map(v => ({ v, i: washInfo(v) })).filter(x => x.i);
+    if (!rows.length) return '';
+    const st = x => x.i.late > 0 ? 'bad' : x.i.late === 0 ? 'warn' : (x.i.per && x.i.cnt >= x.i.per) ? 'good' : 'info';
+    const G = { bad: [], warn: [], info: [], good: [] };
+    rows.forEach(x => G[st(x)].push(x));
+    Object.keys(G).forEach(k => G[k].sort((a, b) => b.i.late - a.i.late || vlabel(a.v).localeCompare(vlabel(b.v))));
+    const target = rows.reduce((n, x) => n + (x.i.per || 0), 0), done = rows.reduce((n, x) => n + (x.i.per ? Math.min(x.i.cnt, x.i.per) : 0), 0);
+    const pct = target ? Math.round(done * 100 / target) : 0;
+    const LBL = { bad: 'Behind', warn: 'Wash today', info: 'Coming up', good: 'Done this week' };
+    const pill = (x, k) => `<span class="wc-pill ${k}"><b>${esc(vlabel(x.v))}</b><small>${esc(kindOf(x.v))}${x.i.per ? ' \u00b7 ' + x.i.cnt + '/' + x.i.per : ''}${k === 'bad' ? ' \u00b7 ' + x.i.late + 'd' : k === 'info' ? ' \u00b7 ' + esc(shortDate(x.i.next)) : ''}</small>${k === 'good' ? '' : `<button type="button" data-wc="${x.v.id}" title="Mark washed today" aria-label="Mark ${esc(vlabel(x.v))} washed today">&#10003;</button>`}</span>`;
+    const show = wcAll ? ['bad', 'warn', 'info', 'good'] : ['bad', 'warn'];
+    const sect = k => { if (!G[k].length) return ''; const cap = wcAll ? 400 : 24; return `<div class="wc-g"><h5 class="${k}">${LBL[k]} <span>${G[k].length}</span></h5><div class="wc-list">${G[k].slice(0, cap).map(x => pill(x, k)).join('')}${G[k].length > cap ? `<span class="muted">+${G[k].length - cap} more</span>` : ''}</div></div>`; };
+    const need = G.bad.length + G.warn.length;
+    return `<div class="fc dp-wc">
+      <div class="wc-h"><b>Washing</b><span class="muted">${target ? done + ' of ' + target + ' washes this week' : rows.length + ' on schedule'}</span>
+        <span class="wc-sum">${['bad', 'warn', 'info', 'good'].map(k => `<span class="wc-c ${k}"><i></i>${G[k].length} ${LBL[k].toLowerCase()}</span>`).join('')}</span></div>
+      ${target ? `<div class="wc-bar" role="img" aria-label="${pct}% of this week's washes done"><span style="width:${pct}%"></span></div>` : ''}
+      ${need || wcAll ? show.map(sect).join('') : ''}${need ? '' : '<p class="muted">&#10003; Nothing to wash today.</p>'}
+      <div class="row"><button class="link" id="wcAll" type="button">${wcAll ? 'Show only what needs washing' : 'Show every asset (' + rows.length + ')'}</button><button class="link" id="wcLog" type="button">Wash log</button></div>
+    </div>`;
+  }
   function washInfo(v) {
     const w = (P.wash || []).find(x => x.vehicle_id === v.id); if (!w) return null;
-    const next = w.last_washed ? addDays(w.last_washed, w.every_days) : todayISO();
-    const late = Math.round((new Date(todayISO() + 'T00:00:00') - new Date(next + 'T00:00:00')) / 864e5);
+    const today = todayISO();
+    if (w.per_week) {
+      const dow = (new Date(today + 'T00:00:00').getDay() + 6) % 7, wk = addDays(today, -dow);   // Monday = 0
+      const cnt = washDays(v.id).filter(d => d >= wk && d <= today).length, left = 7 - dow;   // days left incl. today
+      // washes are spread over the week: wash k opens on day round((k-1)*7/per), Monday = 0 (2 a week: Monday, then Friday)
+      let late, next;
+      if (cnt >= w.per_week) { late = -left; next = addDays(today, left); }                 // target met: next week starts Monday
+      else { const open = Math.round(cnt * 7 / w.per_week); late = dow - open; next = addDays(today, open - dow); }
+      return { w, next, late, cnt, per: w.per_week };
+    }
+    const next = w.last_washed ? addDays(w.last_washed, w.every_days) : today;
+    const late = Math.round((new Date(today + 'T00:00:00') - new Date(next + 'T00:00:00')) / 864e5);
     return { w, next, late };
   }
+  const washEvery = w => w.per_week ? w.per_week + ' a week' : w.every_days + 'd';
+  const washNext = i => i.late >= 0 ? chip(i.late ? i.late + 'd behind' : 'Wash today', 'bad') : (i.per && i.cnt >= i.per ? chip('Done this week', 'good') : esc(shortDate(i.next))) + (i.per ? ` <span class="muted">${i.cnt}/${i.per} this week</span>` : '');
   function washDue() {
     return P.vehicles.map(v => ({ v, i: washInfo(v) })).filter(x => x.i && x.i.late >= 0).map(x => ({ v: x.v, late: x.i.late, w: x.i.w })).sort((a, b) => b.late - a.late);
   }
   function openWash() {
     const vs = P.vehicles.filter(v => !isTrailer(v) || washInfo(v));
-    openModal(`<h3>Washing schedule</h3><div class="muted">Set how often each vehicle is washed. Due vehicles show on the Plan screen and in the WhatsApp text.</div>
-      <div class="dp-wrap"><table class="mini"><thead><tr><th>Vehicle</th><th>Every (days)</th><th>Last washed</th><th>Next</th><th></th></tr></thead><tbody>
-      ${vs.map(v => { const i = washInfo(v); return `<tr><td>${esc(vlabel(v))}</td><td><input type="number" min="1" style="width:4.5em" data-wd="${v.id}" value="${i ? i.w.every_days : ''}" placeholder="off"></td><td>${i && i.w.last_washed ? esc(shortDate(i.w.last_washed)) : ''}</td><td>${i ? (i.late >= 0 ? chip(i.late ? i.late + 'd late' : 'Due today', 'bad') : esc(shortDate(i.next))) : ''}</td><td>${i ? `<button class="btn" data-wdone="${v.id}" type="button">Washed today</button>` : ''}</td></tr>`; }).join('')}
+    openModal(`<h3>Washing schedule</h3><div class="muted">Set washes a week (for example 2) or every N days. Washes a week wins if both are set. Due vehicles show on the Plan screen and in the WhatsApp text.</div>
+      <div class="row"><label>All trucks and light vehicles: <input type="number" id="wkAll" min="1" max="7" value="2" style="width:3.5em"> washes a week</label><button class="btn primary" id="wkApply" type="button">Apply to all</button></div>
+      <div class="dp-wrap"><table class="mini"><thead><tr><th>Vehicle</th><th>Washes a week</th><th>Or every (days)</th><th>Last washed</th><th>Next</th><th></th></tr></thead><tbody>
+      ${vs.map(v => { const i = washInfo(v); return `<tr><td>${esc(vlabel(v))}</td><td><input type="number" min="1" max="7" style="width:3.8em" data-wk="${v.id}" value="${i && i.w.per_week ? i.w.per_week : ''}" placeholder="-"></td><td><input type="number" min="1" style="width:3.8em" data-wd="${v.id}" value="${i ? i.w.every_days : ''}" placeholder="off"></td><td>${i && i.w.last_washed ? esc(shortDate(i.w.last_washed)) : ''}</td><td>${i ? washNext(i) : ''}</td><td>${i ? `<button class="btn" data-wdone="${v.id}" type="button">Washed today</button>` : ''}</td></tr>`; }).join('')}
       </tbody></table></div><div class="row"><button class="btn" id="wNo" type="button">Close</button></div>`);
     $('#wNo').onclick = closeModal;
     const rerender = async () => { await loadAll(true); openWash(); };
     $$('[data-wd]').forEach(i => i.onchange = () => act(async () => {
       if (!canEdit()) throw new Error('Your role cannot edit the washing schedule.');
       const id = i.dataset.wd, n = +i.value;
-      if (!n) await api('DELETE', 'wash_plan?vehicle_id=eq.' + id);
+      if (!n) { const w0 = (P.wash || []).find(x => x.vehicle_id === id); if (w0 && w0.per_week) await api('PATCH', 'wash_plan?vehicle_id=eq.' + id, { every_days: 7 }); else await api('DELETE', 'wash_plan?vehicle_id=eq.' + id); }
       else await api('POST', 'wash_plan?on_conflict=vehicle_id', { vehicle_id: id, every_days: n }, 'resolution=merge-duplicates,return=representation');
       await rerender();
     }));
+    $$('[data-wk]').forEach(i => i.onchange = () => act(async () => {
+      const id = i.dataset.wk, n = Math.min(7, Math.max(0, Math.round(+i.value) || 0));
+      await api('POST', 'wash_plan?on_conflict=vehicle_id', { vehicle_id: id, per_week: n || null }, 'resolution=merge-duplicates,return=representation'); await rerender();
+    }));
+    $('#wkApply').onclick = () => act(async () => {
+      const n = Math.min(7, Math.max(1, Math.round(+$('#wkAll').value) || 0)); if (!n) throw new Error('Enter washes a week, for example 2');
+      const rows = P.vehicles.filter(v => !isTrailer(v)).map(v => ({ vehicle_id: v.id, per_week: n }));
+      await api('POST', 'wash_plan?on_conflict=vehicle_id', rows, 'resolution=merge-duplicates,return=representation'); await rerender();
+    }, 'Schedule set for all trucks and light vehicles');
     $$('[data-wdone]').forEach(b => b.onclick = () => act(async () => {
       if (!canEdit()) throw new Error('Your role cannot edit the washing schedule.');
       await logWash(b.dataset.wdone, todayISO()); await rerender();
@@ -725,7 +774,7 @@
     const away = people.filter(p => p.status !== 'Available'), free = people.filter(p => p.status === 'Available' && !p.assigned);
     if (away.length) { L.push('*Not working*'); away.forEach(p => L.push(p.name + ': ' + p.status)); L.push(''); }
     if (free.length) L.push('*Available, no truck:* ' + free.map(p => p.name).join(', '));
-    const wd = washDue(); if (wd.length) { L.push(''); L.push('*Wash due:* ' + wd.map(x => x.v.gcf_no || x.v.reg).join(', ')); }
+    const wd = washDue(); if (wd.length) { L.push(''); L.push('*Wash due (' + wd.length + '):* ' + wd.slice(0, 15).map(x => x.v.gcf_no || x.v.reg).join(', ') + (wd.length > 15 ? ' +' + (wd.length - 15) + ' more' : '')); }
     return L.join('\n').trim();
   }
   function shareWa() {
@@ -948,7 +997,7 @@
         <div class="row"><button class="btn" id="wlX" type="button">Excel: every wash</button></div>`;
     } else if (mTab === 'Washing') {
       const sch = P.vehicles.map(v => ({ v, i: washInfo(v) })).filter(x => x.i).sort((a, b) => b.i.late - a.i.late);
-      body = `<div class="row"><button class="btn primary" id="mSet" type="button">Set wash schedule</button></div>` + (sch.length ? `<div class="dp-wrap"><table class="mini dp-tbl"><thead><tr><th>Vehicle</th><th>Every</th><th>Last washed</th><th>Next</th><th></th></tr></thead><tbody>${sch.map(x => `<tr><td><b>${esc(vlabel(x.v))}</b><div class="muted">${esc(kindOf(x.v))}</div></td><td>${x.i.w.every_days}d</td><td>${esc(x.i.w.last_washed ? fmtD(x.i.w.last_washed) : 'never')}</td><td>${x.i.late >= 0 ? chip(x.i.late ? x.i.late + 'd late' : 'Due today', 'bad') : esc(shortDate(x.i.next))}</td><td><button class="btn" data-wd1="${x.v.id}" type="button">Washed today</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No wash schedule yet. Tap Set wash schedule.</p>');
+      body = `<div class="row"><button class="btn primary" id="mSet" type="button">Set wash schedule</button></div>` + (sch.length ? `<div class="dp-wrap"><table class="mini dp-tbl"><thead><tr><th>Vehicle</th><th>Schedule</th><th>Last washed</th><th>Next</th><th></th></tr></thead><tbody>${sch.map(x => `<tr><td><b>${esc(vlabel(x.v))}</b><div class="muted">${esc(kindOf(x.v))}</div></td><td>${esc(washEvery(x.i.w))}</td><td>${esc(x.i.w.last_washed ? fmtD(x.i.w.last_washed) : 'never')}</td><td>${washNext(x.i)}</td><td><button class="btn" data-wd1="${x.v.id}" type="button">Washed today</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No wash schedule yet. Tap Set wash schedule.</p>');
     } else {
       const list = mTab === 'Open breakdowns' ? open : bds.filter(b => b.status === 'Fixed').slice(0, 100);
       body = `<div class="row"><button class="btn primary" id="bAdd" type="button">Log breakdown</button><button class="btn" id="bX" type="button">Excel</button></div>` + (list.length ? `<div class="dp-wrap"><table class="mini dp-tbl"><thead><tr><th>Date</th><th>Vehicle</th><th>What happened</th><th>Action</th><th>Status</th><th></th></tr></thead><tbody>${list.map(b => `<tr><td>${esc(shortDate(b.bd_date))}</td><td><b>${esc(vlabel(veh(b.vehicle_id)))}</b>${b.location ? '<div class="muted">' + esc(b.location) + '</div>' : ''}${b.driver_name ? '<div class="muted">' + esc(b.driver_name) + '</div>' : ''}</td><td>${esc(b.description)}</td><td>${esc(b.action_taken)}</td><td>${chip(b.status, b.status === 'Fixed' ? 'ok' : b.status === 'In workshop' ? 'warn' : 'bad')}${b.fixed_date ? '<div class="muted">' + esc(shortDate(b.fixed_date)) + '</div>' : ''}</td><td><button class="btn" data-bde="${b.id}" type="button">Update</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">None.</p>');
@@ -1251,7 +1300,7 @@
       const ck = await get('vehicle_checks?select=vehicle_id,check_date,fails,results,checked_by&order=check_date.desc&check_date=gte.' + RP.from + '&check_date=lte.' + RP.to);
       return { title: 'Daily checks log', sub: rangeLbl(), sections: [{ cols: ['Date', 'Vehicle', 'Fails', 'Failed items', 'Checked by'], rows: ck.map(c => R([c.vehicle_id, fmtD(c.check_date), vlabel(veh(c.vehicle_id)), c.fails, Object.keys(c.results || {}).filter(k => c.results[k] === 'F').join(', '), c.checked_by])) }] };
     }
-    if (id === 'wash') { const s = P.vehicles.map(v => ({ v, i: washInfo(v) })).filter(x => x.i).sort((a, b) => b.i.late - a.i.late); return { title: 'Washing status', sub: longDate(today), sections: [{ cols: ['Vehicle', 'Type', 'Every (days)', 'Last washed', 'Next due', 'Status'], rows: s.map(x => R([x.v.id, vlabel(x.v), kindOf(x.v), x.i.w.every_days, x.i.w.last_washed ? fmtD(x.i.w.last_washed) : 'never', fmtD(x.i.next), x.i.late > 0 ? x.i.late + ' days late' : x.i.late === 0 ? 'Due today' : 'OK'])) }] }; }
+    if (id === 'wash') { const s = P.vehicles.map(v => ({ v, i: washInfo(v) })).filter(x => x.i).sort((a, b) => b.i.late - a.i.late); return { title: 'Washing status', sub: longDate(today), sections: [{ cols: ['Vehicle', 'Type', 'Schedule', 'Last washed', 'Next due', 'Status'], rows: s.map(x => R([x.v.id, vlabel(x.v), kindOf(x.v), washEvery(x.i.w) + (x.i.per ? ' (' + x.i.cnt + ' this week)' : ''), x.i.w.last_washed ? fmtD(x.i.w.last_washed) : 'never', fmtD(x.i.next), x.i.late > 0 ? x.i.late + ' days behind' : x.i.late === 0 ? 'Wash today' : (x.i.per && x.i.cnt >= x.i.per ? 'Done this week' : 'OK')])) }] }; }
     if (id === 'wlog') {
       const rs = (P.wlog || []).filter(x => inRange(x.wash_date)).sort((a, b) => b.wash_date.localeCompare(a.wash_date)), cnt = {};
       rs.forEach(x => { cnt[x.vehicle_id] = (cnt[x.vehicle_id] || 0) + 1; });
@@ -1287,7 +1336,7 @@
         { title: 'Incidents', cols: ['Date', 'What happened', 'Damage', 'Est. cost', 'Action', 'Status'], imgs: true, rows: (P.incs || []).filter(i => i.vehicle_id === v.id).map(i => Object.assign(R([null, fmtD(i.inc_date), i.what_happened, i.description, i.est_cost == null ? '' : i.est_cost, i.action_taken, i.repair_status]), { imgs: Array.isArray(i.photos) ? i.photos : [] })) },
         { title: 'Document movements', cols: ['Date', 'Document', 'Action', 'Person'], rows: papers().filter(r => r.vehicle_id === v.id).slice(0, 25).map(r => R([null, fmtD(r.log_date), r.doc, r.action, r.person])) },
         { title: 'Safety equipment', cols: ['Item', 'Present', 'Qty', 'Expiry', 'Checked'], rows: safeRows(v.id).map(x => R([null, x.item, x.present, x.qty == null ? '' : x.qty, x.expiry ? fmtD(x.expiry) : '', fmtD(x.checked_date)])) },
-        { title: 'Washing', cols: ['Every (days)', 'Last washed', 'Next due'], rows: w ? [R([null, w.w.every_days, w.w.last_washed ? fmtD(w.w.last_washed) : 'never', fmtD(w.next)])] : [] },
+        { title: 'Washing', cols: ['Schedule', 'Last washed', 'Next due'], rows: w ? [R([null, washEvery(w.w), w.w.last_washed ? fmtD(w.w.last_washed) : 'never', fmtD(w.next)])] : [] },
         { title: 'Trips and assignments', cols: ['Date', 'Day driver', 'Night driver', 'Work', 'Km', 'Status'], rows: trips.map(a => R([null, fmtD(a.plan_date), dname(a.driver_ds_id), dname(a.driver_ns_id), [a.activity, [a.origin, a.destination].filter(Boolean).join(' \u2192 ')].filter(Boolean).join(': '), a.km == null ? '' : a.km, a.status || 'Planned'])) }] };
     }
     throw new Error('Unknown report');

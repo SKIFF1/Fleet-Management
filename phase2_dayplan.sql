@@ -145,3 +145,6 @@ alter table public.incidents add column if not exists submitted_to text not null
 -- wash_log (applied): one row per vehicle per day washed, so every wash is kept.
 -- create table public.wash_log (id bigint generated always as identity primary key, vehicle_id uuid not null references public.assets(id) on delete cascade, wash_date date not null, washed_by text default '', note text default '', created_at timestamptz not null default now(), unique (vehicle_id, wash_date));
 -- open_all policy for anon + authenticated, same as the other tables; revoke with them when locking down.
+
+-- wash_plan.per_week (applied): washes a week, 1-7. Applied as 2 for every Truck and Light vehicle.
+-- alter table public.wash_plan add column per_week integer check (per_week between 1 and 7);
