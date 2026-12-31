@@ -71,7 +71,7 @@
   const who = () => { const a = AR.auth(); return a && a.email ? a.email.replace(/@fleet\.local$/, '') : (localStorage.getItem('dp.name') || ''); };
 
   async function loadAll(quiet) {
-    if (loading) { again = true; return; } loading = true; err = ''; paint();
+    if (loading) { again = true; return; } loading = true; err = ''; if (!quiet) paint();
     try {
       const today = todayISO(), lo = addDays(date < today ? date : today, -1), hi = date > today ? date : today;
       const [vehicles, drivers, plan, abs, faults, checks, wash, papers, adocs, dtypes, bds, incs, tom, sights, lastChecks, lastPlan, siteV, acts, safety, wlog, hand] = await Promise.all([

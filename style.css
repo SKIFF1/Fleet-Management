@@ -739,3 +739,15 @@ table.mini th, table.dp-tbl th { background: #0f2547; color: #dbe7fb; text-trans
 .dp-cause { font-size: 11px; font-weight: 700; padding: 1px 9px; border-radius: 99px; background: #e8f1fb; color: #0b5c8a; } .dp-cause.warn { background: #fff0cf; color: #8a5a00; } .dp-cause.bad { background: #fde1de; color: #a1241b; }
 .dp-due.bad { color: #b3261e; font-weight: 700; } .dp-fact { font-size: 13px; margin: 2px 0 4px; }
 .dp-fmeta .link { font-size: 12.5px; }
+
+/* ---- mobile stability: no zoom jumps, no sideways wobble, no background scroll behind dialogs ---- */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; overflow-x: clip; }
+body { max-width: 100%; overflow-x: clip; touch-action: manipulation; overscroll-behavior-y: none; }
+@media (max-width: 999px) {
+  input, select, textarea, #form input, #form select, #form textarea, .modal .box input, .modal .box select, .modal .box textarea { font-size: 16px !important; }   /* iOS zooms the page on focus below 16px */
+}
+.dp-wrap, .tblwrap, .implist, .modal .box, #menuSheet .ms-box { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.dp-wrap { max-width: 100%; }
+img { max-width: 100%; }
+body:has(#modal:not([hidden])), body:has(#menuSheet:not([hidden])) { overflow: hidden; }
+.dp-wc, .dp-bar, .tiles { min-height: 0; }
