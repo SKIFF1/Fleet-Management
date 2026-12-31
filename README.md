@@ -36,3 +36,9 @@ The Plan, Faults and Papers screens use the **fleet-manager-pro** Supabase proje
 - **Safety equipment** (menu, Fleet): a checklist card per vehicle with every item coloured Present, Expiring, Expired, Missing or Not checked; Audit button; Excel export.
 - **Trailer document handover** (Documents, Trailer handovers): choose the trailer, the horse it is paired with and the driver, tick only the documents given (unticked are recorded as NOT given), add photos as evidence. Return flow flags what is still with the driver. Print slip with signature lines. Needs sign-in (the table has no anonymous access).
 - **Fault register** (menu, Fleet): every fault has a cause (Mechanical, Human error, Accident), who is accountable, the action taken or planned, a do-by date and an optional linked incident. Human error or accident: "Save and report incident" opens the incident form filled in and links the two. Overdue actions and faults with no one accountable show on Home. The Asset register no longer shows faults (use the Fault register). Full vehicle log (trips, faults, breakdowns, incidents): Reports, Vehicle history.
+
+## Fleet and photos (31 Dec 2026)
+- Asset tiles are square photo cards in an auto-fit grid: 2 across on a phone, 3-5 on tablet and laptop.
+- Each asset has **Take** (camera) and **Upload** (gallery/files). Handover photo pickers also accept gallery files.
+- Photo uploads refresh the sign-in first and show the real error if the upload fails.
+- Every device reloads quietly when the app returns to the foreground and once a minute (not while typing or in a dialog). A Refresh link and "updated" time sit on the Fleet screen.

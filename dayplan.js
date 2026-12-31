@@ -712,7 +712,7 @@
       <label>Given to (driver)<input id="hvP" list="hvPl" placeholder="Driver name"><datalist id="hvPl">${P.drivers.map(d => `<option value="${esc(d.name)}">`).join('')}</datalist></label></div>
       <div class="dp-hvdocs" id="hvDocs"></div>
       <div class="row"><button class="btn" id="hvAllT" type="button">Tick all</button><span class="muted" id="hvSum"></span></div>
-      <label class="span2">Photo evidence of the documents handed over<input id="hvPh" type="file" accept="image/*" capture="environment" multiple></label>
+      <label class="span2">Photo evidence of the documents handed over<input id="hvPh" type="file" accept="image/*" multiple></label>
       <label class="span2">Note<input id="hvN" placeholder="Optional"></label>
       <div class="row"><button class="btn primary" id="hvOk" type="button">Save handover</button><button class="btn" id="hvNo" type="button">Cancel</button></div>`);
     const paintDocs = () => {
@@ -750,7 +750,7 @@
       <div class="muted">Tick what came back. Anything unticked stays recorded as still with the driver.</div>
       <div class="dp-hvdocs">${gv.map(n => `<label class="chk dp-hd"><input type="checkbox" data-hrd="${esc(n)}" checked><span><b>${esc(n)}</b></span></label>`).join('') || '<p class="muted">Everything given was already returned.</p>'}</div>
       <div class="grid"><label>Date<input id="hrD" type="date" value="${todayISO()}"></label><label>Received by<input id="hrW" value="${esc(who())}"></label>
-      <label class="span2">Photo evidence of what came back<input id="hrPh" type="file" accept="image/*" capture="environment" multiple></label><label class="span2">Note<input id="hrN"></label></div>
+      <label class="span2">Photo evidence of what came back<input id="hrPh" type="file" accept="image/*" multiple></label><label class="span2">Note<input id="hrN"></label></div>
       <div class="row"><button class="btn primary" id="hrOk" type="button">Save return</button><button class="btn" id="hrNo" type="button">Cancel</button></div>`);
     $('#hrNo').onclick = closeModal;
     $('#hrOk').onclick = () => act(async () => {
@@ -1328,8 +1328,10 @@
   }
   async function uploadPhoto(file, prefix) {
     const blob = await shrink(file), name = `${prefix || ''}${todayISO()}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
-    const r = await fetch(`${SBU}/storage/v1/object/incident-photos/${name}`, { method: 'POST', headers: { apikey: SBK, Authorization: 'Bearer ' + (AR.auth() ? AR.auth().access : SBK), 'Content-Type': 'image/jpeg' }, body: blob });
-    if (!r.ok) throw new Error('Photo upload failed');
+    let tok = SBK;
+    if (AR.auth()) { try { await AR.ensureToken(); tok = AR.auth().access; } catch (e) { tok = SBK; } }   // an expired sign-in made uploads fail silently
+    const r = await fetch(`${SBU}/storage/v1/object/incident-photos/${name}`, { method: 'POST', headers: { apikey: SBK, Authorization: 'Bearer ' + tok, 'Content-Type': 'image/jpeg' }, body: blob });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error('Photo upload failed (' + r.status + '): ' + (j.message || j.error || 'check your connection and sign in again')); }
     return `${SBU}/storage/v1/object/public/incident-photos/${name}`;
   }
   function paintInc() {
@@ -1404,14 +1406,17 @@
     const uns = new Set(unseenList(seenDays()).map(x => x.v.id));
     const list = P.vehicles.filter(v => (flK === 'All' || (flK === 'Not seen' && uns.has(v.id)) || kindOf(v) === flK || (flK === 'Truck' && /Horse|Rigid|Truck/.test(kindOf(v)))) && (!q || (vlabel(v) + ' ' + (v.model || '')).toLowerCase().includes(q)));
     const withPh = P.vehicles.filter(v => v.photo_url).length;
-    el.innerHTML = `${err ? `<div class="fc warnbox"><b>${esc(err)}</b></div>` : ''}<div class="dp-bar"><span class="dp-title"><b>Fleet and photos</b> <span class="muted">${withPh} of ${P.vehicles.length} have a photo</span></span></div>
+    el.innerHTML = `${err ? `<div class="fc warnbox"><b>${esc(err)}</b></div>` : ''}<div class="dp-bar"><span class="dp-title"><b>Fleet and photos</b> <span class="muted">${withPh} of ${P.vehicles.length} have a photo${P.at ? ' · updated ' + new Date(P.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : ''}</span></span><button class="link" id="flRe" type="button">${loading ? 'Loading...' : 'Refresh'}</button></div>
       <div class="chips">${['All', 'Truck', 'Light vehicle', 'Trailer', 'Not seen'].map(k => `<button type="button" class="chip${flK === k ? ' on' : ''}" data-fk="${k}">${k}${k === 'Not seen' ? ' (' + uns.size + ')' : ''}</button>`).join('')}</div>
       <label class="muted">Flag assets not seen for <input id="flD" type="number" min="1" style="width:4em" value="${seenDays()}"> days</label>
       <input id="flQ" type="search" placeholder="Search GCF number, plate or model" value="${esc(flQ)}" style="width:100%;margin:6px 0">
-      <div class="dp-fleet">${list.map(v => { const f = fitness(v, today); return `<div class="dp-asset"><div class="dp-thumb">${v.photo_url ? `<a href="${esc(v.photo_url)}" target="_blank" rel="noopener"><img src="${esc(v.photo_url)}" alt="" loading="lazy"></a>` : '<span class="muted">No photo</span>'}</div>
-        <div class="dp-ainfo"><b>${esc(vlabel(v))}</b><div class="muted">${esc(kindOf(v))}${v.model ? ' · ' + esc(v.model) : ''}</div><div>${fitChip(f)}${uns.has(v.id) ? ' ' + chip('Not seen', 'warn') : ''} ${safeChip(safeState(v))}</div><label class="muted">Status <select data-st="${v.id}">${STATUSES.map(o => `<option${v.status === o ? ' selected' : ''}>${o}</option>`).join('')}</select></label><div class="muted">Last seen: ${esc(seenTxt(lastSeen(v)))}</div>
-        <label class="btn dp-snap">${v.photo_url ? 'Retake photo' : 'Take photo'}<input type="file" accept="image/*" capture="environment" data-snap="${v.id}" hidden></label> <button class="btn dp-snap" data-seen="${v.id}" type="button">Seen today</button> <button class="btn dp-snap" data-safe="${v.id}" type="button">Safety kit</button></div></div>`; }).join('') || '<p class="muted">No vehicles.</p>'}</div>`;
+      <div class="dp-fleet">${list.map(v => { const f = fitness(v, today); return `<div class="dp-asset"><div class="dp-thumb">${v.photo_url ? `<a href="${esc(v.photo_url)}" target="_blank" rel="noopener"><img src="${esc(v.photo_url)}" alt="" loading="lazy"></a>` : '<span class="muted">No photo yet</span>'}</div>
+        <div class="dp-ainfo"><b>${esc(vlabel(v))}</b><div class="muted dp-sub1">${esc(kindOf(v))}${v.model ? ' \u00b7 ' + esc(v.model) : ''}</div><div class="dp-achips">${fitChip(f)}${uns.has(v.id) ? chip('Not seen', 'warn') : ''}${safeChip(safeState(v))}</div>
+        <select data-st="${v.id}" aria-label="Status">${STATUSES.map(o => `<option${v.status === o ? ' selected' : ''}>${o}</option>`).join('')}</select>
+        <div class="muted dp-sub1">Last seen: ${esc(seenTxt(lastSeen(v)))}</div>
+        <div class="dp-abtns"><label class="btn dp-snap">&#128247; Take<input type="file" accept="image/*" capture="environment" data-snap="${v.id}" hidden></label><label class="btn dp-snap">&#128193; Upload<input type="file" accept="image/*" data-snap="${v.id}" hidden></label><button class="btn dp-snap" data-seen="${v.id}" type="button">Seen today</button><button class="btn dp-snap" data-safe="${v.id}" type="button">Safety kit</button></div></div></div>`; }).join('') || '<p class="muted">No vehicles.</p>'}</div>`;
     $$('[data-fk]', el).forEach(b => b.onclick = () => { flK = b.dataset.fk; paintFleet(); });
+    const fre = $('#flRe'); if (fre) fre.onclick = () => loadAll(false);
     const sq = $('#flQ'); sq.oninput = e => { flQ = e.target.value; const p = e.target.selectionStart; paintFleet(); const n = $('#flQ'); n.focus(); n.setSelectionRange(p, p); };
     const fd = $('#flD'); if (fd) fd.onchange = () => { localStorage.setItem('dp.seenDays', Math.max(1, +fd.value || 14)); paint(); };
     $$('[data-seen]', el).forEach(b => b.onclick = () => act(async () => { await api('POST', 'sightings', { asset_id: b.dataset.seen, seen_date: todayISO(), source: 'Seen on site', created_by: who() }); await loadAll(true); }, 'Marked seen'));
@@ -1598,6 +1603,11 @@
     if (prevAuth) prevAuth();
     if (true) loadAll(true); else { P = { vehicles: [], drivers: [], plan: [], abs: [], faults: [], checks: [], date: '', at: null }; try { localStorage.removeItem(CK); } catch (e) { /* ignore */ } paint(); }
   };
+  // keep every device current: reload quietly when the app comes back to the front and once a minute, never while typing or in a dialog
+  const soft = () => { if (document.hidden || loading) return; const m = $('#modal'); if (m && !m.hidden) return; const ae = document.activeElement; if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return; loadAll(true); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) soft(); });
+  window.addEventListener('focus', soft);
+  setInterval(soft, 60000);
   window.addEventListener('online', () => { if ($('#view-plan').hidden === false || $('#view-faults').hidden === false || $('#view-papers').hidden === false || $('#view-home').hidden === false) loadAll(true); });
   paint();
   if ($('#view-home').hidden === false) loadAll(true);
