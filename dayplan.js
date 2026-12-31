@@ -498,6 +498,47 @@
     $('#lgX').onclick = () => act(async () => { await logLoad(); await excelLog(); });
     act(logLoad);
   }
+  // ---- Full backup: every table to one Excel workbook + one JSON file ----
+  const BACKUP_TABLES = ['assets', 'drivers', 'faults', 'asset_documents', 'document_types', 'day_plan', 'day_absence', 'vehicle_checks', 'wash_plan', 'doc_log', 'breakdowns', 'incidents', 'sightings', 'action_items', 'safety_equipment', 'site_verifications', 'activity_log'];
+  async function backupAll() {
+    const btn = $('#hBackup'); if (btn) { btn.disabled = true; btn.textContent = 'Backing up...'; }
+    try {
+      await loadScript('exceljs.min.js');
+      const data = {}, notes = [];
+      for (const t of BACKUP_TABLES) {
+        const rows = [];
+        try {
+          for (let off = 0; off < 50000; off += 1000) {
+            const part = await api('GET', t + '?select=*&limit=1000&offset=' + off);
+            if (!part || !part.length) break;
+            rows.push(...part); if (part.length < 1000) break;
+          }
+          data[t] = rows;
+        } catch (e) { notes.push(t + ': ' + e.message); data[t] = []; }
+      }
+      const wb = new ExcelJS.Workbook(), cell = v => v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v).slice(0, 32000) : (typeof v === 'string' ? v.slice(0, 32000) : v);
+      const sum = wb.addWorksheet('Summary');
+      sum.addRow(['Fleet backup', new Date().toISOString(), who()]).font = { bold: true };
+      sum.addRow(['Photos are stored online; the photo columns hold their links.']);
+      BACKUP_TABLES.forEach(t => sum.addRow([t, data[t].length + ' rows']));
+      notes.forEach(n => sum.addRow(['NOT BACKED UP', n]));
+      sum.getColumn(1).width = 28; sum.getColumn(2).width = 40;
+      BACKUP_TABLES.forEach(t => {
+        const rows = data[t]; if (!rows.length) return;
+        const ws = wb.addWorksheet(t.slice(0, 31)), cols = Object.keys(rows[0]);
+        ws.addRow(cols).font = { bold: true }; ws.views = [{ state: 'frozen', ySplit: 1 }];
+        rows.forEach(r => ws.addRow(cols.map(c => cell(r[c]))));
+        cols.forEach((c, i) => { ws.getColumn(i + 1).width = Math.min(40, Math.max(10, c.length + 2)); });
+      });
+      const stamp = todayISO();
+      const buf = await wb.xlsx.writeBuffer();
+      download('Fleet backup ' + stamp + '.xlsx', new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      download('Fleet backup ' + stamp + '.json', new Blob([JSON.stringify({ made: new Date().toISOString(), data }, null, 1)], { type: 'application/json' }));
+      toast(notes.length ? 'Backup done, but some tables failed: ' + notes.length : 'Backup downloaded (Excel + JSON)');
+    } catch (e) { toast('Backup failed: ' + e.message); }
+    if (btn) { btn.disabled = false; btn.textContent = 'Backup everything'; }
+  }
+
   async function excelLog() {
     await loadScript('exceljs.min.js');
     const rows = logRows(), wb = new ExcelJS.Workbook(), sub = shortDate(LOG.from) + ' to ' + shortDate(LOG.to);
@@ -749,7 +790,7 @@
     const tile = (go, title, stat, cls) => `<button class="dp-mod ${cls || ''}" data-mod="${go}" type="button"><b>${esc(title)}</b><span>${esc(stat)}</span></button>`;
     const fit = vs.length - unfit.length - defects.length;
     el.innerHTML = `${err ? `<div class="fc warnbox"><b>${esc(err)}</b></div>` : ''}
-    <div class="row"><button class="btn primary" id="hIssue" type="button">+ Log driver issue</button></div>
+    <div class="row"><button class="btn primary" id="hIssue" type="button">+ Log driver issue</button> <button class="btn" id="hBackup" type="button">Backup everything</button></div>
     <div class="dp-bar"><span class="dp-title"><b>Fleet control</b> <span class="muted">${esc(longDate(today))}</span></span>${loading ? '<span class="muted">Loading...</span>' : '<button class="link" id="hRe" type="button">Refresh</button>'}</div>
     <div class="tiles dash">
       <div class="tile"><b>${vs.length}</b><span>Vehicles</span></div>
@@ -777,6 +818,7 @@
     $$('[data-mod]', el).forEach(b => b.onclick = () => { const m = b.dataset.mod.split(':'); if (m[1]) flK = m[1]; goto(m[0]); });
     const r = $('#hRe'); if (r) r.onclick = () => loadAll(false);
     $('#hIssue').onclick = () => openAction(null);
+    $('#hBackup').onclick = backupAll;
   }
 
   /* ---------- Documents: expiry list (data from the register) ---------- */
