@@ -779,3 +779,5 @@ body:has(#modal:not([hidden])), body:has(#menuSheet:not([hidden])) { overflow: h
 .pill.rsv { background: #ece3fa; color: #5b2a9e; }
 .sc-tbl th:first-child { background: #0a1a33; color: #fff; }
 .sc-sb.sc-un { border-color: #c0392b; background: #fdecea; color: #922; }
+/* sidebar scrolls when the screen is short */
+@media (min-width: 1000px) { .tabs { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-bottom: 24px; scrollbar-width: thin; } }
