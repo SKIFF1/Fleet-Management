@@ -141,3 +141,7 @@ alter table public.incidents add column if not exists submitted_to text not null
 -- TO LOCK DOWN after login is confirmed: drop the anon policies and revoke anon grants on
 -- every table listed here, plus assets, drivers, faults, asset_documents, document_types;
 -- keep Storage insert/select on bucket incident-photos for authenticated only.
+
+-- wash_log (applied): one row per vehicle per day washed, so every wash is kept.
+-- create table public.wash_log (id bigint generated always as identity primary key, vehicle_id uuid not null references public.assets(id) on delete cascade, wash_date date not null, washed_by text default '', note text default '', created_at timestamptz not null default now(), unique (vehicle_id, wash_date));
+-- open_all policy for anon + authenticated, same as the other tables; revoke with them when locking down.

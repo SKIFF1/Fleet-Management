@@ -29,3 +29,5 @@ The Plan, Faults and Papers screens use the **fleet-manager-pro** Supabase proje
 - Database: `phase2_dayplan.sql` holds the migrations. At the moment anon access is open on the new tables; revoke it once login is confirmed (see the end of that file).
 - **Backup**: Home, "Backup everything" downloads every table as one Excel workbook plus a JSON file (photos kept as links).
 - **Drivers**: Dispatch, "Add vehicles or drivers", Import from Excel/CSV (column A or a Name/Driver column, optional Phone); duplicates skipped. In an assignment you can also type a new driver name and it is created on save.
+- **Washing log**: Maintenance, Wash log. Pick any day (past days too) and tick the vehicles washed; every wash is its own row, so the full history is kept. The schedule's "last washed" follows the latest wash. Report "Washing log (every wash)" shows each wash and the count per vehicle for a period.
+- **Navigation**: grouped side menu on PC; on phone and tablet the bottom bar has Home, Dispatch, Health, Docs and a Menu button that opens every module. The Home screen now shows only stats and reminders.

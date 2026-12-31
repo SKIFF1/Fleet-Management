@@ -74,7 +74,7 @@
     if (loading) { again = true; return; } loading = true; err = ''; paint();
     try {
       const today = todayISO(), lo = addDays(date < today ? date : today, -1), hi = date > today ? date : today;
-      const [vehicles, drivers, plan, abs, faults, checks, wash, papers, adocs, dtypes, bds, incs, tom, sights, lastChecks, lastPlan, siteV, acts, safety] = await Promise.all([
+      const [vehicles, drivers, plan, abs, faults, checks, wash, papers, adocs, dtypes, bds, incs, tom, sights, lastChecks, lastPlan, siteV, acts, safety, wlog] = await Promise.all([
         get('assets?select=id,category,gcf_no,internal_no,plate,description,truck_kind,status,photo_url&order=gcf_no').then(r => r.map(vOut)),
         get('drivers?select=id,name,phone&active=eq.true&order=name'),
         get('day_plan?select=*&order=id&plan_date=eq.' + date),
@@ -93,8 +93,9 @@
         get('day_plan?select=vehicle_id,trailer_id,plan_date&status=eq.Confirmed&order=plan_date.desc&limit=4000'),
         get('site_verifications?select=asset_id,date_sighted,sighted_on_site&sighted_on_site=eq.true&limit=3000').catch(() => []),
         get('action_items?select=*&order=id.desc&limit=1500'),
-        get('safety_equipment?select=*&limit=6000')]);
-      P = { vehicles, drivers, plan, abs, faults, checks, wash, papers, adocs, dtypes, bds, incs, tom, sights, lastChecks, lastPlan, siteV, acts, safety, date, at: new Date().toISOString() };
+        get('safety_equipment?select=*&limit=6000'),
+        get('wash_log?select=*&order=wash_date.desc&limit=4000').catch(() => [])]);
+      P = { vehicles, drivers, plan, abs, faults, checks, wash, papers, adocs, dtypes, bds, incs, tom, sights, lastChecks, lastPlan, siteV, acts, safety, wlog, date, at: new Date().toISOString() };
       try { localStorage.setItem(CK, JSON.stringify(P)); } catch (e) { /* quota */ }
     } catch (e) { err = e.message || String(e); if (!quiet) toast(err.slice(0, 140)); }
     loading = false; paint();
@@ -583,6 +584,14 @@
     if (btn) { btn.disabled = false; btn.textContent = 'Backup everything'; }
   }
 
+  async function excelWashLog() {
+    await loadScript('exceljs.min.js');
+    const rows = (P.wlog || []).slice().sort((a, b) => b.wash_date.localeCompare(a.wash_date)), wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Washing log');
+    styleSheet(ws, 'Washing log: every wash', 'Printed ' + longDate(todayISO()), ['Date', 'Vehicle', 'Type', 'Recorded by'], [14, 24, 16, 24]);
+    addBody(ws, rows.map(r => { const v = veh(r.vehicle_id); return [r.wash_date, vlabel(v), v ? kindOf(v) : '', r.washed_by || '']; }));
+    const buf = await wb.xlsx.writeBuffer();
+    download('Washing log ' + todayISO() + '.xlsx', new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  }
   async function excelLog() {
     await loadScript('exceljs.min.js');
     const rows = logRows(), wb = new ExcelJS.Workbook(), sub = shortDate(LOG.from) + ' to ' + shortDate(LOG.to);
@@ -658,6 +667,17 @@
   }
 
   /* ---------- washing schedule and reminders ---------- */
+  // Every wash is stored as its own row (wash_log); the schedule's "last washed" is always the latest of them.
+  async function logWash(vid, dateISO, on) {
+    const d = dateISO || todayISO();
+    if (on === false) await api('DELETE', `wash_log?vehicle_id=eq.${vid}&wash_date=eq.${d}`);
+    else await api('POST', 'wash_log?on_conflict=vehicle_id,wash_date', { vehicle_id: vid, wash_date: d, washed_by: who() }, 'resolution=merge-duplicates,return=representation');
+    const dates = (P.wlog || []).filter(x => x.vehicle_id === vid && x.wash_date !== d).map(x => x.wash_date);
+    if (on !== false) dates.push(d);
+    const last = dates.sort().pop() || null;
+    if ((P.wash || []).some(w => w.vehicle_id === vid)) await api('PATCH', 'wash_plan?vehicle_id=eq.' + vid, { last_washed: last });
+  }
+  const washDays = vid => (P.wlog || []).filter(x => x.vehicle_id === vid).map(x => x.wash_date);
   function washInfo(v) {
     const w = (P.wash || []).find(x => x.vehicle_id === v.id); if (!w) return null;
     const next = w.last_washed ? addDays(w.last_washed, w.every_days) : todayISO();
@@ -684,7 +704,7 @@
     }));
     $$('[data-wdone]').forEach(b => b.onclick = () => act(async () => {
       if (!canEdit()) throw new Error('Your role cannot edit the washing schedule.');
-      await api('PATCH', 'wash_plan?vehicle_id=eq.' + b.dataset.wdone, { last_washed: todayISO() }); await rerender();
+      await logWash(b.dataset.wdone, todayISO()); await rerender();
     }, 'Marked washed'));
   }
 
@@ -785,6 +805,44 @@
   const expDocs = () => (P.adocs || []).filter(d => d.expiry_date && veh(d.asset_id)).map(d => Object.assign({ left: dIn(d.expiry_date) }, d)).sort((a, b) => a.left - b.left);
   const goto = v => AR.go(v);
 
+  /* ---------- navigation: grouped sidebar on desktop, bottom bar + Menu on phone and tablet ---------- */
+  (function buildNav() {
+    const nav = $('.tabs'); if (!nav) return;
+    const ic = {
+      home: 'M3 11l9-8 9 8v9H3zM9 20v-6h6v6', plan: 'M4 5h16v15H4zM4 10h16M9 3v4M15 3v4', faults: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4',
+      fleet: 'M3 7h11v9H3zM14 10h4l3 3v3h-7zM7 19a1.5 1.5 0 100-.01M17 19a1.5 1.5 0 100-.01', maint: 'M14.5 6.5a4 4 0 00-5 5L4 17l3 3 5.5-5.5a4 4 0 005-5l-2.5 2.5-2.5-.5-.5-2.5z',
+      incidents: 'M12 3l9 16H3zM12 10v4M12 17v.5', papers: 'M6 3h9l4 4v14H6zM14 3v5h5M9 13h6M9 17h6', actions: 'M4 6l2 2 3-3M12 7h8M4 13l2 2 3-3M12 14h8M4 20h.01M12 20h8',
+      reports: 'M7 3h8l4 4v14H7zM14 3v5h5M10 13h6M10 17h6', report: 'M5 4h14v16H5zM8 9h8M8 13h8M8 17h4', register: 'M4 5h16M4 10h16M4 15h16M4 20h16', data: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6',
+      menu: 'M4 7h16M4 12h16M4 17h16'
+    };
+    const G = [
+      ['', [['home', 'Home'], ['plan', 'Dispatch']]],
+      ['Fleet', [['faults', 'Fleet health'], ['fleet', 'Fleet and safety'], ['maint', 'Maintenance'], ['incidents', 'Incidents']]],
+      ['Paperwork', [['papers', 'Documents']]],
+      ['Work', [['actions', 'Action items'], ['reports', 'Reports'], ['report', 'Management summary']]],
+      ['System', [['register', 'Asset register'], ['data', 'Data and sync']]]
+    ];
+    const MAIN = ['home', 'plan', 'faults', 'papers'];
+    const svg = k => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ic[k]}"/></svg>`;
+    let h = '';
+    G.forEach(([g, items]) => {
+      if (g) h += `<div class="grp">${esc(g)}</div>`;
+      items.forEach(([k, t]) => { h += `<button type="button" data-go="${k}" class="${MAIN.includes(k) ? '' : 'sec'}${k === 'home' ? ' on' : ''}">${svg(k)}${esc(t)}</button>`; });
+    });
+    h += `<button type="button" class="menu" id="navMenu" aria-haspopup="dialog">${svg('menu')}Menu</button>`;
+    nav.innerHTML = h;
+    nav.addEventListener('click', e => { const b = e.target.closest('button[data-go]'); if (b) AR.go(b.dataset.go); });
+    const sheet = document.createElement('div'); sheet.id = 'menuSheet'; sheet.hidden = true;
+    sheet.innerHTML = `<div class="ms-back"></div><div class="ms-box" role="dialog" aria-label="Menu">${G.map(([g, items]) => `<div class="ms-g">${g ? `<h5>${esc(g)}</h5>` : '<h5>Main</h5>'}<div class="ms-grid">${items.map(([k, t]) => `<button type="button" data-ms="${k}">${svg(k)}<span>${esc(t)}</span></button>`).join('')}</div></div>`).join('')}</div>`;
+    document.body.appendChild(sheet);
+    const close = () => { sheet.hidden = true; };
+    $('#navMenu').onclick = () => { sheet.hidden = !sheet.hidden; };
+    sheet.addEventListener('click', e => { if (e.target.classList.contains('ms-back')) return close(); const b = e.target.closest('[data-ms]'); if (b) { close(); AR.go(b.dataset.ms); } });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+    // the Menu button shows as selected when the current view is only in the Menu
+    const prev = AR.onView; AR.onView = v => { if (prev) prev(v); $('#navMenu').classList.toggle('on', !MAIN.includes(v)); };
+  })();
+
   /* ---------- assets not seen for a long time ---------- */
   const seenDays = () => +localStorage.getItem('dp.seenDays') || 14;
   let SM = { at: null, m: {} };
@@ -804,6 +862,7 @@
   const seenTxt = s => s ? (dIn(s.date) === 0 ? 'today' : -dIn(s.date) + ' days ago') + ' (' + s.src + ')' : 'never recorded';
 
   /* ---------- HOME dashboard ---------- */
+  let remAll = false;
   function paintHome() {
     const el = $('#view-home'); if (!el) return;
     const today = todayISO(), docs = expDocs(), expired = docs.filter(d => d.left < 0), soon = docs.filter(d => d.left >= 0 && d.left <= 30);
@@ -834,7 +893,7 @@
     const tile = (go, title, stat, cls) => `<button class="dp-mod ${cls || ''}" data-mod="${go}" type="button"><b>${esc(title)}</b><span>${esc(stat)}</span></button>`;
     const fit = vs.length - unfit.length - defects.length;
     el.innerHTML = `${err ? `<div class="fc warnbox"><b>${esc(err)}</b></div>` : ''}
-    <div class="row"><button class="btn primary" id="hIssue" type="button">+ Log driver issue</button> <button class="btn" id="hBackup" type="button">Backup everything</button></div>
+    <div class="row"><button class="btn primary" id="hIssue" type="button">+ Log driver issue</button></div>
     <div class="dp-bar"><span class="dp-title"><b>Fleet control</b> <span class="muted">${esc(longDate(today))}</span></span>${loading ? '<span class="muted">Loading...</span>' : '<button class="link" id="hRe" type="button">Refresh</button>'}</div>
     <div class="tiles dash">
       <div class="tile"><b>${vs.length}</b><span>Vehicles</span></div>
@@ -844,25 +903,14 @@
       <div class="tile ${wd.length ? 'warn' : 'good'}"><b>${wd.length}</b><span>Wash due</span></div>
       <div class="tile ${unseenList(seenDays()).length ? 'warn' : 'good'}"><b>${unseenList(seenDays()).length}</b><span>Not seen ${seenDays()}d+</span></div>
     </div>
-    <div class="fc"><h4>Reminders</h4>${R.length ? R.map(r => `<button class="dp-rem ${r[0]}" data-mod="${r[3]}" type="button"><b>${esc(r[1])}</b><span>${esc(r[2])}</span></button>`).join('') : '<p class="muted">All clear.</p>'}</div>
-    <div class="dp-mods">
-      ${tile('plan', 'Dispatch', tom.length ? tom.length + ' trips tomorrow' + (tomOpen ? ', ' + tomOpen + ' to confirm' : ', confirmed') : 'Plan tomorrow', tomOpen || !tom.length ? 'warn' : 'good')}
-      ${tile('fleet', 'Safety equipment', sMiss.length + ' with gaps, ' + sNone.length + ' not audited', sMiss.length ? 'bad' : sNone.length ? 'warn' : 'good')}
-      ${tile('faults', 'Fleet health', unfit.length + ' unfit, ' + defects.length + ' defects', unfit.length ? 'bad' : defects.length ? 'warn' : 'good')}
-      ${tile('papers', 'Documents', expired.length + ' expired, ' + soon.length + ' soon', expired.length ? 'bad' : soon.length ? 'warn' : 'good')}
-      ${tile('maint', 'Maintenance', wd.length + ' washes due, ' + bd.length + ' breakdowns', bd.length ? 'bad' : wd.length ? 'warn' : 'good')}
-      ${tile('actions', 'Action items', ai.length + ' open' + (aiLate.length ? ', ' + aiLate.length + ' overdue' : ''), aiLate.length ? 'bad' : ai.length ? 'warn' : 'good')}
-      ${tile('incidents', 'Incidents', inc.length + ' not repaired', inc.length ? 'warn' : 'good')}
-      ${tile('fleet', 'Fleet and photos', P.vehicles.filter(v => v.photo_url).length + ' of ' + P.vehicles.length + ' photographed')}
-      ${tile('reports', 'Report centre', '20 reports, print or Excel')}
-      ${tile('register', 'Asset register', 'All assets, checks and report')}
-      ${tile('report', 'Management summary', 'One page for the boss')}
-      ${tile('data', 'Data and sync', 'Backup and settings')}
-    </div>`;
+    <div class="fc"><h4>Reminders</h4>${R.length ? (remAll ? R : R.slice(0, 6)).map(r => `<button class="dp-rem ${r[0]}" data-mod="${r[3]}" type="button"><b>${esc(r[1])}</b><span>${esc(r[2])}</span></button>`).join('') : '<p class="muted">All clear.</p>'}</div>
+    ${R.length > 6 ? `<div class="row"><button class="link" id="hMore" type="button">${remAll ? 'Show fewer reminders' : 'Show all ' + R.length + ' reminders'}</button></div>` : ''}
+    <div class="row"><button class="link" id="hBackup" type="button">Backup everything</button></div>`;
     $$('[data-mod]', el).forEach(b => b.onclick = () => { const m = b.dataset.mod.split(':'); if (m[1]) flK = m[1]; goto(m[0]); });
     const r = $('#hRe'); if (r) r.onclick = () => loadAll(false);
     $('#hIssue').onclick = () => openAction(null);
     $('#hBackup').onclick = backupAll;
+    const hm = $('#hMore'); if (hm) hm.onclick = () => { remAll = !remAll; paintHome(); };
   }
 
   /* ---------- Documents: expiry list (data from the register) ---------- */
@@ -887,12 +935,18 @@
   }
 
   /* ---------- Maintenance: washing and breakdowns ---------- */
-  let mTab = 'Washing';
+  let mTab = 'Washing', wlDay = todayISO();
   function paintMaint() {
     const el = $('#view-maint'); if (!el) return;
     const bds = P.bds || [], open = bds.filter(b => b.status !== 'Fixed');
     let body;
-    if (mTab === 'Washing') {
+    if (mTab === 'Wash log') {
+      const day = wlDay, vs = P.vehicles.filter(v => !isTrailer(v) || washDays(v.id).length || washInfo(v));
+      const days = Array.from({ length: 14 }, (_, k) => addDays(todayISO(), -k));
+      body = `<div class="row"><label>Day washed <input type="date" id="wlD" value="${day}" max="${todayISO()}"></label><span class="muted">Tick every vehicle washed on this day. Past days can be filled in too.</span></div>
+        <div class="dp-wrap"><table class="mini dp-tbl"><thead><tr><th>Vehicle</th><th>Washed on ${esc(fmtD(day))}</th><th>Last 14 days</th><th>Total</th></tr></thead><tbody>${vs.map(v => { const ds = washDays(v.id); return `<tr><td><b>${esc(vlabel(v))}</b><div class="muted">${esc(kindOf(v))}</div></td><td><input type="checkbox" data-wl="${v.id}" ${ds.includes(day) ? 'checked' : ''}></td><td>${days.filter(d => ds.includes(d)).length} washes${ds.length ? ', last ' + esc(fmtD(ds.slice().sort().pop())) : ''}</td><td>${ds.length}</td></tr>`; }).join('')}</tbody></table></div>
+        <div class="row"><button class="btn" id="wlX" type="button">Excel: every wash</button></div>`;
+    } else if (mTab === 'Washing') {
       const sch = P.vehicles.map(v => ({ v, i: washInfo(v) })).filter(x => x.i).sort((a, b) => b.i.late - a.i.late);
       body = `<div class="row"><button class="btn primary" id="mSet" type="button">Set wash schedule</button></div>` + (sch.length ? `<div class="dp-wrap"><table class="mini dp-tbl"><thead><tr><th>Vehicle</th><th>Every</th><th>Last washed</th><th>Next</th><th></th></tr></thead><tbody>${sch.map(x => `<tr><td><b>${esc(vlabel(x.v))}</b><div class="muted">${esc(kindOf(x.v))}</div></td><td>${x.i.w.every_days}d</td><td>${esc(x.i.w.last_washed ? fmtD(x.i.w.last_washed) : 'never')}</td><td>${x.i.late >= 0 ? chip(x.i.late ? x.i.late + 'd late' : 'Due today', 'bad') : esc(shortDate(x.i.next))}</td><td><button class="btn" data-wd1="${x.v.id}" type="button">Washed today</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No wash schedule yet. Tap Set wash schedule.</p>');
     } else {
@@ -900,10 +954,13 @@
       body = `<div class="row"><button class="btn primary" id="bAdd" type="button">Log breakdown</button><button class="btn" id="bX" type="button">Excel</button></div>` + (list.length ? `<div class="dp-wrap"><table class="mini dp-tbl"><thead><tr><th>Date</th><th>Vehicle</th><th>What happened</th><th>Action</th><th>Status</th><th></th></tr></thead><tbody>${list.map(b => `<tr><td>${esc(shortDate(b.bd_date))}</td><td><b>${esc(vlabel(veh(b.vehicle_id)))}</b>${b.location ? '<div class="muted">' + esc(b.location) + '</div>' : ''}${b.driver_name ? '<div class="muted">' + esc(b.driver_name) + '</div>' : ''}</td><td>${esc(b.description)}</td><td>${esc(b.action_taken)}</td><td>${chip(b.status, b.status === 'Fixed' ? 'ok' : b.status === 'In workshop' ? 'warn' : 'bad')}${b.fixed_date ? '<div class="muted">' + esc(shortDate(b.fixed_date)) + '</div>' : ''}</td><td><button class="btn" data-bde="${b.id}" type="button">Update</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">None.</p>');
     }
     el.innerHTML = `${err ? `<div class="fc warnbox"><b>${esc(err)}</b></div>` : ''}<div class="dp-bar"><span class="dp-title"><b>Maintenance</b></span></div>
-      <div class="chips">${['Washing', 'Open breakdowns (' + open.length + ')', 'Fixed'].map(t => { const k = t.replace(/ \(\d+\)/, ''); return `<button type="button" class="chip${mTab === k ? ' on' : ''}" data-mt="${k}">${t}</button>`; }).join('')}</div>${body}`;
+      <div class="chips">${['Washing', 'Wash log', 'Open breakdowns (' + open.length + ')', 'Fixed'].map(t => { const k = t.replace(/ \(\d+\)/, ''); return `<button type="button" class="chip${mTab === k ? ' on' : ''}" data-mt="${k}">${t}</button>`; }).join('')}</div>${body}`;
     $$('[data-mt]', el).forEach(b => b.onclick = () => { mTab = b.dataset.mt; paintMaint(); });
     const set = $('#mSet'); if (set) set.onclick = openWash;
-    $$('[data-wd1]', el).forEach(b => b.onclick = () => act(async () => { await api('PATCH', 'wash_plan?vehicle_id=eq.' + b.dataset.wd1, { last_washed: todayISO() }); await loadAll(true); }, 'Marked washed'));
+    const wlD = $('#wlD'); if (wlD) wlD.onchange = () => { wlDay = wlD.value || todayISO(); paintMaint(); };
+    $$('[data-wl]', el).forEach(c => c.onchange = () => act(async () => { await logWash(c.dataset.wl, wlDay, c.checked); await loadAll(true); }, c.checked ? 'Wash recorded' : 'Wash removed'));
+    const wlX = $('#wlX'); if (wlX) wlX.onclick = () => act(excelWashLog);
+    $$('[data-wd1]', el).forEach(b => b.onclick = () => act(async () => { await logWash(b.dataset.wd1, todayISO()); await loadAll(true); }, 'Marked washed'));
     const add = $('#bAdd'); if (add) add.onclick = () => openBreakdown(null);
     const bx = $('#bX'); if (bx) bx.onclick = () => act(excelBreakdowns);
     $$('[data-bde]', el).forEach(b => b.onclick = () => openBreakdown((P.bds || []).find(x => x.id === +b.dataset.bde)));
@@ -1135,6 +1192,7 @@
     ['absence', 'Off, sick and absent', 'Driver unavailability for a period'],
     ['checks', 'Daily checks log', 'Which vehicles were checked, and the failed items'],
     ['wash', 'Washing status', 'Wash schedule: last washed, next due, late'],
+    ['wlog', 'Washing log (every wash)', 'Each day a vehicle was washed, for a period, with a count per vehicle'],
     ['bd', 'Breakdowns', 'Breakdowns for a period with action and status'],
     ['inc', 'Incidents and damage', 'Damage with photos, action taken, repaired or not'],
     ['safety', 'Safety equipment audit', 'Extinguishers, triangles, first aid, spare wheel: missing or expired per vehicle'],
@@ -1145,7 +1203,7 @@
     ['actions', 'Action items', 'Driver issues logged in the period: status, who, outcome'],
     ['hist', 'Vehicle history', 'Everything on one vehicle (choose the vehicle)']
   ];
-  const NEED = { fleet: '', health: '', faults: '', docs: 'days', docsout: 'range', plan: 'date', log: 'range', drivers: 'range', absence: 'range', checks: 'range', wash: '', bd: 'range', inc: 'range', hist: 'vid range' };
+  const NEED = { fleet: '', health: '', faults: '', docs: 'days', docsout: 'range', plan: 'date', log: 'range', drivers: 'range', absence: 'range', checks: 'range', wash: '', wlog: 'range', bd: 'range', inc: 'range', hist: 'vid range' };
   function paintReports() {
     const el = $('#view-reports'); if (!el) return;
     const keep = document.activeElement && document.activeElement.id;
@@ -1194,6 +1252,13 @@
       return { title: 'Daily checks log', sub: rangeLbl(), sections: [{ cols: ['Date', 'Vehicle', 'Fails', 'Failed items', 'Checked by'], rows: ck.map(c => R([c.vehicle_id, fmtD(c.check_date), vlabel(veh(c.vehicle_id)), c.fails, Object.keys(c.results || {}).filter(k => c.results[k] === 'F').join(', '), c.checked_by])) }] };
     }
     if (id === 'wash') { const s = P.vehicles.map(v => ({ v, i: washInfo(v) })).filter(x => x.i).sort((a, b) => b.i.late - a.i.late); return { title: 'Washing status', sub: longDate(today), sections: [{ cols: ['Vehicle', 'Type', 'Every (days)', 'Last washed', 'Next due', 'Status'], rows: s.map(x => R([x.v.id, vlabel(x.v), kindOf(x.v), x.i.w.every_days, x.i.w.last_washed ? fmtD(x.i.w.last_washed) : 'never', fmtD(x.i.next), x.i.late > 0 ? x.i.late + ' days late' : x.i.late === 0 ? 'Due today' : 'OK'])) }] }; }
+    if (id === 'wlog') {
+      const rs = (P.wlog || []).filter(x => inRange(x.wash_date)).sort((a, b) => b.wash_date.localeCompare(a.wash_date)), cnt = {};
+      rs.forEach(x => { cnt[x.vehicle_id] = (cnt[x.vehicle_id] || 0) + 1; });
+      return { title: 'Washing log', sub: rangeLbl(), sections: [
+        { title: 'Washes per vehicle', cols: ['Vehicle', 'Type', 'Washes'], rows: Object.keys(cnt).map(id => R([id, vlabel(veh(id)), kindOf(veh(id) || {}), cnt[id]])) },
+        { title: 'Every wash', cols: ['Date', 'Vehicle', 'Recorded by'], rows: rs.map(x => R([x.vehicle_id, fmtD(x.wash_date), vlabel(veh(x.vehicle_id)), x.washed_by || ''])) }] };
+    }
     if (id === 'bd') return { title: 'Breakdowns', sub: rangeLbl(), sections: [{ cols: ['Date', 'Vehicle', 'Where', 'Driver', 'What happened', 'Action taken', 'Status'], rows: (P.bds || []).filter(b => inRange(b.bd_date)).map(b => R([b.vehicle_id, fmtD(b.bd_date), vlabel(veh(b.vehicle_id)), b.location, b.driver_name, b.description, b.action_taken, b.status + (b.fixed_date ? ' ' + fmtD(b.fixed_date) : '')])) }] };
     if (id === 'inc') return { title: 'Incidents and damage', sub: rangeLbl(), sections: [{ cols: ['Date', 'Type', 'Vehicle or property', 'Driver involved', 'Reported by', 'What happened', 'Damage', 'Est. cost', 'Action taken', 'Submitted to', 'Status'], imgs: true, rows: (P.incs || []).filter(i => inRange(i.inc_date)).map(i => { const v = veh(i.vehicle_id); return Object.assign(R([i.vehicle_id, fmtD(i.inc_date), i.kind, v ? vlabel(v) + (i.property_text ? ' / ' + i.property_text : '') : i.property_text, i.driver_name, i.reported_by, i.what_happened, i.description, i.est_cost == null ? '' : i.est_cost, i.action_taken, i.submitted_to, i.repair_status + (i.repaired_date ? ' ' + fmtD(i.repaired_date) : '')]), { imgs: Array.isArray(i.photos) ? i.photos : [] }); }) }] };
     if (id === 'status') return { title: 'Vehicle status', sub: longDate(today), sections: STATUSES.map(st => ({ title: st + ' (' + P.vehicles.filter(v => v.status === st).length + ')', cols: ['Vehicle', 'Type', 'Model', 'Open faults'], rows: vsorted().filter(v => v.status === st).map(v => R([v.id, vlabel(v), kindOf(v), v.model || '', openFaults(v.id).length])) })).filter(x => x.rows.length) };
