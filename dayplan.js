@@ -1601,7 +1601,7 @@
 
 
   /* ---------- schedule: several days at once (rotation, planned trips, standby) ---------- */
-  const SC = { from: addDays(todayISO(), 1), to: addDays(todayISO(), 3), tab: 'vehicles', kind: 'Trucks', plan: [], abs: [], key: '', stale: true, busy: false, err: '' };
+  const SC = { from: addDays(todayISO(), 1), to: addDays(todayISO(), 3), tab: 'vehicles', kind: 'All', plan: [], abs: [], key: '', stale: true, busy: false, err: '' };
   const scKey = () => SC.from + '|' + SC.to;
   const scDays = () => { const o = []; for (let d = SC.from, n = 0; d <= SC.to && n < 14; d = addDays(d, 1), n++) o.push(d); return o; };
   const wkd = iso => new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short' });
@@ -1658,8 +1658,8 @@
     const span = days.length;
     const cards = days.map(d => { const x = D[d]; return `<div class="sc-day"><div class="sc-dh"><b>${esc(wkd(d))} ${esc(shortDate(d))}</b>${dayWord(d) ? chip(dayWord(d), 'info') : ''}</div>
       <div class="sc-ln"><b>${x.on.length}</b> planned${x.on.some(a => a.category === 'Reserved') ? ` (${x.on.filter(a => a.category === 'Reserved').length} reserved)` : ''}${x.trips ? ` (${x.trips} trip${x.trips > 1 ? 's' : ''})` : ''}${x.unconf ? ` <span class="muted">${x.unconf} not confirmed</span>` : ''}</div>
-      <div class="sc-ln"><span class="pill ok">Standby vehicles ${x.sbV.length}</span> <span class="muted">${esc(nmList(x.sbV.map(v => ({ name: v.gcf_no || v.reg })), 8)) || 'none'}</span></div>
-      <div class="sc-ln"><span class="pill info">Standby drivers ${x.sbD.length}</span> <span class="muted">${esc(nmList(x.sbD, 6)) || 'none'}</span></div>
+      <div class="sc-ln"><span class="pill ok">Standby vehicles ${x.sbV.length}</span> <span class="muted">${esc(nmList(x.sbV.map(v => ({ name: v.gcf_no || v.reg })), 99)) || 'none'}</span></div>
+      <div class="sc-ln"><span class="pill info">Standby drivers ${x.sbD.length}</span> <span class="muted">${esc(nmList(x.sbD, 99)) || 'none'}</span></div>
       ${x.offD.length ? `<div class="sc-ln"><span class="pill warn">Off or sick ${x.offD.length}</span> <span class="muted">${esc(nmList(x.offD, 6))}</span></div>` : ''}
       ${x.offV.length ? `<div class="sc-ln"><span class="pill bad">Vehicles out ${x.offV.length}</span> <span class="muted">${esc(nmList(x.offV.map(v => ({ name: v.gcf_no || v.reg })), 6))}</span></div>` : ''}
       <div class="row"><button class="btn" data-sca="${d}" type="button">Add</button>${x.on.length && days.length > 1 ? `<button class="btn" data-scc="${d}" type="button">Copy to other days</button>` : ''}<button class="btn" data-scd="${d}" type="button">Open day</button></div></div>`; }).join('');
