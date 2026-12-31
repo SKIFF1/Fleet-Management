@@ -156,3 +156,7 @@ alter table public.incidents add column if not exists submitted_to text not null
 -- 31 Dec 2026: Reserved category for the schedule (applied to live database)
 alter table public.day_plan drop constraint if exists day_plan_category_check;
 alter table public.day_plan add constraint day_plan_category_check check (category in ('Trip','Depot logistics','Other assignment','Reserved','Workshop / check','Support'));
+
+-- 31 Dec 2026: the asset register (asset_register) feeds assets automatically. Adding, editing or deleting a register
+-- asset adds, updates or hides (assets.on_register = false) the matching asset. History and photos are kept.
+-- Applied to the live database as migration register_to_assets_sync (column assets.register_id, trigger asset_register_sync).

@@ -76,7 +76,7 @@
     try {
       const today = todayISO(), lo = addDays(date < today ? date : today, -1), hi = date > today ? date : today;
       const [vehicles, drivers, plan, abs, faults, checks, wash, papers, adocs, dtypes, bds, incs, tom, sights, lastChecks, lastPlan, siteV, acts, safety, wlog, hand] = await Promise.all([
-        get('assets?select=id,category,gcf_no,internal_no,plate,description,truck_kind,status,photo_url&order=gcf_no').then(r => r.map(vOut)),
+        get('assets?select=id,category,gcf_no,internal_no,plate,description,truck_kind,status,photo_url&on_register=neq.false&order=gcf_no').then(r => r.map(vOut)),
         get('drivers?select=id,name,phone&active=eq.true&order=name'),
         get('day_plan?select=*&order=id&plan_date=eq.' + dt),
         get('day_absence?select=*&plan_date=eq.' + dt),
