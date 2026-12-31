@@ -778,3 +778,4 @@ body:has(#modal:not([hidden])), body:has(#menuSheet:not([hidden])) { overflow: h
 .sc-pick { display: grid; gap: 6px; margin: 10px 0; } .sc-pick label, .sc-rot { display: flex; gap: 8px; align-items: center; }
 .pill.rsv { background: #ece3fa; color: #5b2a9e; }
 .sc-tbl th:first-child { background: #0a1a33; color: #fff; }
+.sc-sb.sc-un { border-color: #c0392b; background: #fdecea; color: #922; }

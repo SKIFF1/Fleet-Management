@@ -1670,10 +1670,10 @@
       const cell = (v, d) => {
         const as = D[d].on.filter(a => isTrailer(v) ? a.trailer_id === v.id : a.vehicle_id === v.id);
         if (as.length) return as.map(a => { const ds = drv(a.driver_ds_id), ns = drv(a.driver_ns_id), pr = isTrailer(v) ? veh(a.vehicle_id) : veh(a.trailer_id);
-          return `<div class="sc-a" data-sce="${a.id}" data-d="${d}">${chip(a.category === 'Trip' ? 'Trip' : a.category.split(' ')[0], CAT_CLS[a.category] || 'mute')}${a.status === 'Confirmed' ? ' &#10003;' : ''} ${esc(scWhat(a))}<div class="muted">${isTrailer(v) ? (pr ? 'With ' + esc(vlabel(pr)) : '') : 'D: ' + esc(ds ? ds.name : '-') + ' · N: ' + esc(ns ? ns.name : '-') + (pr ? ' · +' + esc(vlabel(pr)) : '')}</div></div>`; }).join('');
+          return `<div class="sc-a" data-sce="${a.id}" data-d="${d}">${chip(a.category === 'Trip' ? 'Trip' : a.category.split(' ')[0], CAT_CLS[a.category] || 'mute')}${a.status === 'Confirmed' ? ' &#10003;' : ''}${!isTrailer(v) && scVehOff(v) ? ' ' + chip(scVehOff(v), 'bad') : ''} ${esc(scWhat(a))}<div class="muted">${isTrailer(v) ? (pr ? 'With ' + esc(vlabel(pr)) : '') : 'D: ' + esc(ds ? ds.name : '-') + ' · N: ' + esc(ns ? ns.name : '-') + (pr ? ' · +' + esc(vlabel(pr)) : '')}</div></div>`; }).join('');
         if (isTrailer(v)) return `<button class="sc-sb" data-sca="${d}" data-tr="${v.id}" type="button">Free</button>`;
         const off = scVehOff(v);
-        return off ? chip(off, 'bad') : `<button class="sc-sb" data-sca="${d}" data-v="${v.id}" type="button">Standby +</button>`;
+        return off ? `<button class="sc-sb sc-un" data-sca="${d}" data-v="${v.id}" type="button">${esc(off)}: use anyway +</button>` : `<button class="sc-sb" data-sca="${d}" data-v="${v.id}" type="button">Standby +</button>`;
       };
       body = `<div class="chips">${Object.keys(kinds).map(k => `<button class="chip${SC.kind === k ? ' on' : ''}" data-sck="${k}" type="button">${esc(k)}</button>`).join('')}</div>
         <div class="dp-wrap"><table class="mini dp-tbl sc-tbl"><thead><tr><th>Vehicle</th>${days.map(d => `<th>${esc(wkd(d))} ${esc(shortDate(d))}</th>`).join('')}</tr></thead><tbody>
