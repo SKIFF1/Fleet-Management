@@ -50,7 +50,7 @@
     let tok = SBK;
     if (AR.auth()) { try { await AR.ensureToken(); tok = AR.auth().access; } catch (e) { tok = SBK; } }
     const h = { apikey: SBK, Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' };
-    if (method === 'POST' && !path.startsWith('rpc/')) h.Prefer = prefer || 'return=representation';
+    if ((method === 'POST' && !path.startsWith('rpc/')) || prefer) h.Prefer = prefer || 'return=representation';
     const r = await fetch(SBU + '/rest/v1/' + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
     if (!r.ok) {
       const j = await r.json().catch(() => ({}));
@@ -146,7 +146,13 @@
     });
     return w;
   }
+  let picking = 0, pend = false;
+  document.addEventListener('click', e => { if (e.target && e.target.type === 'file') picking = Date.now() + 180000; }, true);
+  const donePick = () => { picking = 0; if (pend) { pend = false; setTimeout(paint, 300); } };
+  document.addEventListener('change', e => { if (e.target && e.target.type === 'file') setTimeout(donePick, 50); }, true);
+  document.addEventListener('cancel', e => { if (e.target && e.target.type === 'file') donePick(); }, true);
   function paint() {
+    if (picking > Date.now()) { pend = true; return; }
     paintHome(); paintPlan(); paintSched(); paintFaults(); paintPapers(); paintMaint(); paintInc(); paintFleet(); paintSafety(); paintActions(); if (!($('#view-reports') || {}).hidden) paintReports();
   }
   function paintPlan() {
@@ -1431,8 +1437,9 @@
     $$('[data-snap]', el).forEach(i => i.onchange = () => act(async () => {
       const f = i.files[0]; if (!f) return; toast('Uploading photo...');
       const url = await uploadPhoto(f, 'assets/');
-      await api('PATCH', 'assets?id=eq.' + i.dataset.snap, { photo_url: url });
-      const v = veh(i.dataset.snap); if (v) v.photo_url = url;
+      const saved = await api('PATCH', 'assets?id=eq.' + i.dataset.snap, { photo_url: url }, 'return=representation');
+      if (!saved || !saved.length) throw new Error('Photo uploaded but could not be saved on the asset. Sign in again and retry.');
+      const v = veh(i.dataset.snap); if (v) { v.photo_url = url; paintFleet(); }
       await api('POST', 'sightings', { asset_id: i.dataset.snap, seen_date: todayISO(), source: 'Photo', created_by: who() }); await loadAll(true);
     }, 'Photo saved'));
   }
@@ -1801,7 +1808,7 @@
     if (true) loadAll(true); else { P = { vehicles: [], drivers: [], plan: [], abs: [], faults: [], checks: [], date: '', at: null }; try { localStorage.removeItem(CK); } catch (e) { /* ignore */ } paint(); }
   };
   // keep every device current: reload quietly when the app comes back to the front and once a minute, never while typing or in a dialog
-  const soft = () => { if (document.hidden || loading) return; const m = $('#modal'); if (m && !m.hidden) return; const ae = document.activeElement; if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return; loadAll(true); };
+  const soft = () => { if (document.hidden || loading || picking > Date.now()) return; const m = $('#modal'); if (m && !m.hidden) return; const ae = document.activeElement; if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return; loadAll(true); };
   document.addEventListener('visibilitychange', () => { if (!document.hidden) soft(); });
   window.addEventListener('focus', soft);
   setInterval(soft, 60000);
