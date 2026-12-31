@@ -732,3 +732,10 @@ table.mini th, table.dp-tbl th { background: #0f2547; color: #dbe7fb; text-trans
 .dp-hd:has(input:checked) { background: #e6f6ec; border-color: #7cc79a; } .dp-hd input { width: 20px; height: 20px; margin-top: 2px; flex: none; }
 .dp-hd span { display: flex; flex-direction: column; } .dp-hd small { color: #5b6573; font-size: 11.5px; } .dp-hd small.bad { color: #b3261e; font-weight: 700; }
 #dpPrint .dp-sign td { height: 90px; vertical-align: top; width: 50%; }
+
+.tabs .lg { display: none; } .tabs .sm { display: inline; }
+@media (min-width: 1000px) { .tabs .lg { display: inline; } .tabs .sm { display: none; } }
+.dp-fmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 5px 0 2px; font-size: 12.5px; }
+.dp-cause { font-size: 11px; font-weight: 700; padding: 1px 9px; border-radius: 99px; background: #e8f1fb; color: #0b5c8a; } .dp-cause.warn { background: #fff0cf; color: #8a5a00; } .dp-cause.bad { background: #fde1de; color: #a1241b; }
+.dp-due.bad { color: #b3261e; font-weight: 700; } .dp-fact { font-size: 13px; margin: 2px 0 4px; }
+.dp-fmeta .link { font-size: 12.5px; }

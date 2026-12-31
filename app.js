@@ -163,7 +163,6 @@ function filtered() {
     if (ui.cat !== 'All' && a.cat !== ui.cat) return false;
     if (ui.audit !== 'All' && auditOf(a).k !== ui.audit) return false;
     if (ui.status === '__dup') { if (!dupIds.has(a.id)) return false; }
-    else if (ui.status === '__faults') { if (!faultsOf(a).length) return false; }
     else if (ui.status === '__ct') { if (!['none', 'expired', 'soon'].includes(ctState(a).k)) return false; }
     else if (ui.status !== 'All' && a.status !== ui.status) return false;
     if (ui.site !== 'All' && (a.site || '') !== ui.site) return false;
@@ -190,7 +189,7 @@ function renderRegister() {
   const faults = A.reduce((n, a) => n + faultsOf(a).length, 0);
   const ctBad = A.filter(a => ['none', 'expired', 'soon'].includes(ctState(a).k)).length;
   $('#tiles').innerHTML = [
-    ['', A.length, 'Assets'], ['good', ok, 'Operational'], ['bad', down, 'Down or in workshop'], ['warn', faults, 'Open faults'], ['bad', ctBad, 'CT missing or due']
+    ['', A.length, 'Assets'], ['good', ok, 'Operational'], ['bad', down, 'Down or in workshop'], ['bad', ctBad, 'CT missing or due']
   ].map(t => `<div class="tile ${t[0]}"><b>${t[1]}</b><span>${t[2]}</span></div>`).join('');
 
   const ac = auditCounts(S.assets);
@@ -203,7 +202,7 @@ function renderRegister() {
   $$('#catChips .chip').forEach(b => b.onclick = () => { ui.cat = b.dataset.cat; renderRegister(); });
 
   const sf = $('#statusFilter');
-  sf.innerHTML = [['All', 'All statuses'], ...STATUSES.map(s => [s, s]), ['__faults', 'Has open faults'], ['__ct', 'CT missing, expired or due'], ['__dup', 'Duplicate references']]
+  sf.innerHTML = [['All', 'All statuses'], ...STATUSES.map(s => [s, s]), ['__ct', 'CT missing, expired or due'], ['__dup', 'Duplicate references']]
     .map(([v, l]) => `<option value="${esc(v)}" ${ui.status === v ? 'selected' : ''}>${esc(l)}</option>`).join('');
 
   const uniq = k => [...new Set(S.assets.map(a => (a[k] || '').trim()).filter(Boolean))].sort();
@@ -236,12 +235,12 @@ function tableHTML(list) {
       <td>${esc([a.site, a.dept].filter(Boolean).join(' / '))}</td>
       <td><span class="pill ${cls}">${esc(a.status)}</span></td>
       <td><span class="pill ${ct.cls}">${esc(ct.txt.replace('CT ', ''))}</span></td>
-      <td>${f ? `<span class="pill bad">${f}</span>` : '<span class="muted">0</span>'}${dupIds.has(a.id) ? ' <span class="pill bad">DUP</span>' : ''}</td>
+      <td>${dupIds.has(a.id) ? '<span class="pill bad">DUP</span>' : ''}</td>
       <td><span class="pill ${AUDIT[au.k].cls}" title="${esc(issues)}">${esc(AUDIT[au.k].label)}</span></td>
       <td class="c-q"><button class="qbtn ${a.sighted || a.unrecorded ? 'on' : ''}" data-q="sighted" data-id="${a.id}" ${a.unrecorded ? 'disabled' : ''}>${a.sighted || a.unrecorded ? '&#10003;' : ''} Sighted</button><button class="qbtn ${a.sticker ? 'on' : ''}" data-q="sticker" data-id="${a.id}">${a.sticker ? '&#10003;' : ''} Sticker</button><button class="qbtn" data-wa="${a.id}" title="Send this asset on WhatsApp">WhatsApp</button></td>
     </tr>`;
   }).join('');
-  return `<div class="tblwrap"><table class="atbl"><thead><tr><th></th><th>Asset</th><th>Plate</th><th>Type</th><th>Description</th><th>Site / dept</th><th>Status</th><th>CT</th><th>Faults</th><th>Site check</th><th>Quick</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `<div class="tblwrap"><table class="atbl"><thead><tr><th></th><th>Asset</th><th>Plate</th><th>Type</th><th>Description</th><th>Site / dept</th><th>Status</th><th>CT</th><th>Flags</th><th>Site check</th><th>Quick</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 $('#hScroll').addEventListener('click', e => { const b = e.target.closest('[data-h]'), w = $('.tblwrap'); if (b && w) w.scrollBy({ left: +b.dataset.h * 360, behavior: 'smooth' }); });
 $('#vSwitch').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (!b) return; ui.view = b.dataset.v; try { localStorage.setItem('assetRegister.view', ui.view); } catch (x) {} renderRegister(); });
@@ -254,11 +253,9 @@ function cardHTML(a) {
     <button class="card-body" data-edit="${a.id}">
       <span class="card-title"><b>${esc(idLabel(a))}</b>${a.plate ? `<span class="plate">${esc(a.plate)}</span>` : ''}</span>
       <span class="card-desc">${esc(a.cat)}${a.description ? ' · ' + esc(a.description) : ''}${a.site || a.dept ? ' · ' + esc([a.site, a.dept].filter(Boolean).join(' / ')) : ''}</span>
-      ${(a.notes || '').trim() ? `<span class="card-notes"><b>Notes:</b> ${esc(a.notes.trim())}</span>` : ''}
       <span class="badges">
         <span class="pill ${cls}">${esc(a.status)}</span>
         <span class="pill ${ct.cls}">${esc(ct.txt)}</span>
-        ${f ? `<span class="pill bad">${f} fault${f > 1 ? 's' : ''}</span>` : ''}
         ${dupIds.has(a.id) ? '<span class="pill bad">DUPLICATE</span>' : ''}
         <span class="pill ${AUDIT[au.k].cls}">${esc(AUDIT[au.k].label)}</span>
       </span>

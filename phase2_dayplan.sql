@@ -148,3 +148,7 @@ alter table public.incidents add column if not exists submitted_to text not null
 
 -- wash_plan.per_week (applied): washes a week, 1-7. Applied as 2 for every Truck and Light vehicle.
 -- alter table public.wash_plan add column per_week integer check (per_week between 1 and 7);
+
+-- doc_handover (applied; signed-in users only, no anon access): one row per trailer documents handover
+--   trailer_id, horse_id, driver_name, docs_given jsonb, docs_not_given jsonb, photos jsonb, status Out/Returned/Returned incomplete, returned_date, docs_returned, return_photos, received_by
+-- faults (applied): cause_type (Mechanical/Human error/Accident), action, accountable, due_date, incident_id -> incidents(id)

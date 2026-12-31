@@ -28,8 +28,8 @@
   /* ---------- api ---------- */
   const SBU = 'https://arhieqaltybkubwrajvl.supabase.co', SBK = 'sb_publishable_Z9qxaUR1Iad1yEsp2Q9D2A_cAvuKEX4';
   const dOnly = t => t ? String(t).slice(0, 10) : null;
-  const fOut = r => ({ id: r.id, vehicle_id: r.asset_id, item: r.checklist_item || '', description: r.detail || '', severity: r.severity || 'Minor', reported_date: dOnly(r.reported_at), reported_by: r.reported_name || '', status: r.status, closed_date: dOnly(r.closed_at), closed_note: r.closed_note || '' });
-  const fIn = o => { const m = { vehicle_id: 'asset_id', item: 'checklist_item', description: 'detail', reported_by: 'reported_name', closed_note: 'closed_note', severity: 'severity', status: 'status' }, x = {}; Object.keys(o).forEach(k => { if (m[k]) x[m[k]] = o[k]; else if (k === 'reported_date') x.reported_at = o[k] ? o[k] + 'T12:00:00Z' : null; else if (k === 'closed_date') x.closed_at = o[k] ? o[k] + 'T12:00:00Z' : null; }); return x; };
+  const fOut = r => ({ id: r.id, vehicle_id: r.asset_id, item: r.checklist_item || '', description: r.detail || '', severity: r.severity || 'Minor', reported_date: dOnly(r.reported_at), reported_by: r.reported_name || '', status: r.status, closed_date: dOnly(r.closed_at), closed_note: r.closed_note || '', cause: r.cause_type || 'Mechanical', action: r.action || '', accountable: r.accountable || '', due_date: r.due_date || '', incident_id: r.incident_id == null ? null : r.incident_id });
+  const fIn = o => { const m = { vehicle_id: 'asset_id', item: 'checklist_item', description: 'detail', reported_by: 'reported_name', closed_note: 'closed_note', severity: 'severity', status: 'status', cause: 'cause_type', action: 'action', accountable: 'accountable', due_date: 'due_date', incident_id: 'incident_id' }, x = {}; Object.keys(o).forEach(k => { if (m[k]) x[m[k]] = o[k]; else if (k === 'reported_date') x.reported_at = o[k] ? o[k] + 'T12:00:00Z' : null; else if (k === 'closed_date') x.closed_at = o[k] ? o[k] + 'T12:00:00Z' : null; }); return x; };
   const vOut = r => ({ id: r.id, reg: r.plate || r.gcf_no || r.internal_no || '', model: r.description || '', vehicle_type: r.category === 'Trailer' ? 'Trailer' : r.category === 'Light vehicle' ? 'Pickup / LDV' : 'Heavy duty', gcf_no: r.gcf_no || '', truck_kind: r.truck_kind || null, status: r.status, photo_url: r.photo_url || '' });
   /* evidence trail: every change is written to the append-only activity_log with a server timestamp */
   const ENT = { day_plan: 'Dispatch', day_absence: 'Absence', vehicle_checks: 'Daily check', faults: 'Fault', wash_plan: 'Washing', doc_handover: 'Document handover', doc_log: 'Documents', breakdowns: 'Breakdown', incidents: 'Incident', action_items: 'Action item', safety_equipment: 'Safety equipment', assets: 'Asset', asset_documents: 'Document expiry', drivers: 'Driver', sightings: 'Seen' };
@@ -447,7 +447,7 @@
     ['Body and cab', /body|door|panel|dent|bumper|seat|cab|bonnet|tailgate|canopy|mudguard|trailer floor|tarpaulin|latch|lock/i]];
   const sysOf = f => { const t = (f.item || '') + ' ' + (f.description || ''); if (/brake ?(light|lamp)|stop ?light/i.test(t)) return 'Lights'; const m = SYS_RX.find(x => x[1].test(t)); return m ? m[0] : 'Other'; };
   const faultAge = f => f.reported_date ? Math.max(0, -dIn(f.reported_date)) : 0;
-  let fSys = 'All', fSev = 'All';
+  let fSys = 'All', fSev = 'All', fCause = 'All';
   function paintFaults() {
     const el = $('#view-faults'); if (!el) return;
     if (false) { el.innerHTML = '<div class="fc"><h4>Faults</h4><p class="muted">Sign in to use the fault log: Data tab, Cloud sync. Use an office account.</p></div>'; return; }
@@ -457,11 +457,12 @@
     const major = open.filter(f => f.severity === 'Major').length;
     const base = fTab === 'Open' ? open : fTab === 'Closed' ? closed : [];
     const sysCount = {}; open.forEach(f => { const k = sysOf(f); (sysCount[k] = sysCount[k] || { n: 0, major: 0 }).n++; if (f.severity === 'Major') sysCount[k].major++; });
-    const list = base.filter(f => (fSys === 'All' || sysOf(f) === fSys) && (fSev === 'All' || f.severity === fSev));
+    const list = base.filter(f => (fSys === 'All' || sysOf(f) === fSys) && (fSev === 'All' || f.severity === fSev) && (fCause === 'All' || f.cause === fCause));
     const oldest = open.length ? Math.max(...open.map(faultAge)) : 0;
     const byVeh = {}; list.forEach(f => { (byVeh[f.vehicle_id] = byVeh[f.vehicle_id] || []).push(f); });
     el.innerHTML = `
     ${err ? `<div class="fc warnbox"><b>${esc(err)}</b></div>` : ''}
+    <div class="dp-bar"><span class="dp-title"><b>Fault register</b> <span class="muted">every fault, who is accountable and what was done</span></span></div>
     <div class="tiles dash">
       <div class="tile ${open.length ? 'warn' : 'good'}"><b>${open.length}</b><span>Open faults</span></div>
       <div class="tile ${major ? 'bad' : 'good'}"><b>${major}</b><span>Unfit (major)</span></div>
@@ -472,18 +473,24 @@
       <button class="btn" id="fXlsx" type="button">Faults to Excel</button>${loading ? '<span class="muted">Loading...</span>' : '<button class="link" id="fReload" type="button">Refresh</button>'}</div>
     <div class="chips">${['Open', 'Closed', 'Not checked today'].map(t => `<button type="button" class="chip${fTab === t ? ' on' : ''}" data-ft="${t}">${t}${t === 'Open' ? ' (' + open.length + ')' : t === 'Not checked today' ? ' (' + notChecked.length + ')' : ''}</button>`).join('')}</div>
     ${fTab === 'Open' && open.length ? `<div class="dp-sysbar"><div class="chips">${['All', 'Major', 'Minor'].map(k => `<button type="button" class="chip${fSev === k ? ' on' : ''}" data-fsev="${k}">${k === 'All' ? 'All severity' : k}</button>`).join('')}</div>
+      <div class="chips">${['All', 'Mechanical', 'Human error', 'Accident'].map(k => `<button type="button" class="chip${fCause === k ? ' on' : ''}" data-fcause="${k}">${k === 'All' ? 'All causes' : k}${k === 'All' ? '' : ' (' + open.filter(f => f.cause === k).length + ')'}</button>`).join('')}</div>
       <div class="chips">${['All'].concat(SYS_ORDER.filter(k => sysCount[k])).map(k => `<button type="button" class="chip${fSys === k ? ' on' : ''}" data-fsys="${esc(k)}">${k === 'All' ? 'All systems' : esc(k) + ' (' + sysCount[k].n + (sysCount[k].major ? ', <b class="dp-majn">' + sysCount[k].major + ' major</b>' : '') + ')'}</button>`).join('')}</div></div>` : ''}
     ${fTab === 'Not checked today' ? (notChecked.length ? notChecked.map(v => `<div class="fc"><b>${esc(vlabel(v))}</b> <span class="muted">${esc(kindOf(v))}${v.model ? ' ' + esc(v.model) : ''}</span> <button class="btn" data-chk="${v.id}" type="button">Check</button></div>`).join('') : '<p class="muted">Every vehicle has a check recorded today.</p>')
       : Object.keys(byVeh).length ? Object.keys(byVeh).sort((x, y) => (byVeh[y].some(f => f.severity === 'Major') - byVeh[x].some(f => f.severity === 'Major')) || (Math.max(...byVeh[y].map(faultAge)) - Math.max(...byVeh[x].map(faultAge)))).map(vid => { const v = veh(vid), fl = byVeh[vid].slice().sort((p, q) => (q.severity === 'Major') - (p.severity === 'Major') || faultAge(q) - faultAge(p)), maj = fl.some(f => f.severity === 'Major' && f.status === 'Open'); return `<div class="fc dp-fv ${maj ? 'major' : ''}"><div class="dp-fvh"><h4>${esc(v ? vlabel(v) : 'Vehicle ' + vid)} <span class="muted">${esc(v ? kindOf(v) + (v.model ? ' ' + v.model : '') : '')}</span></h4><span class="dp-fvc">${v && v.status ? chip(v.status, /Operational|Standby/.test(v.status) ? 'good' : /Grounded|workshop|parts/i.test(v.status) ? 'bad' : 'warn') : ''}${maj ? chip('UNFIT', 'bad') : chip(fl.length + ' minor', 'warn')}${v ? safeChip(safeState(v)) : ''}<button class="btn" data-fsafe="${vid}" type="button">Safety kit</button></span></div>
-        ${fl.map(f => { const age = faultAge(f), sy = sysOf(f); return `<div class="dp-fault ${f.severity === 'Major' ? 'major' : ''}"><div><div class="dp-ft"><b>${esc(f.item || 'Fault')}</b> ${chip(f.severity, f.severity === 'Major' ? 'bad' : 'warn')} <span class="dp-sys">${esc(sy)}</span>${f.status === 'Open' ? ` <span class="dp-age ${age >= 14 ? 'bad' : age >= 7 ? 'warn' : ''}">${age === 0 ? 'today' : age + ' day' + (age > 1 ? 's' : '') + ' open'}</span>` : ''}</div><div>${esc(f.description) || '<span class="muted">No description</span>'}</div><div class="muted">Reported ${esc(shortDate(f.reported_date))}${f.reported_by ? ' by ' + esc(f.reported_by) : ''}${f.status === 'Closed' ? ` \u00b7 closed ${esc(shortDate(f.closed_date))}${f.closed_note ? ': ' + esc(f.closed_note) : ''}` : ''}</div></div>
-        <div class="row">${f.status === 'Open' ? `<button class="btn" data-sev="${f.id}" type="button">${f.severity === 'Major' ? 'Make minor' : 'Make major'}</button><button class="btn primary" data-close="${f.id}" type="button">Close</button>` : `<button class="btn" data-reopen="${f.id}" type="button">Reopen</button>`}<button class="btn danger" data-fdel="${f.id}" type="button">Delete</button></div></div>`; }).join('')}</div>`; }).join('')
+        ${fl.map(f => { const age = faultAge(f), sy = sysOf(f); return `<div class="dp-fault ${f.severity === 'Major' ? 'major' : ''}"><div><div class="dp-ft"><b>${esc(f.item || 'Fault')}</b> ${chip(f.severity, f.severity === 'Major' ? 'bad' : 'warn')} <span class="dp-sys">${esc(sy)}</span>${f.status === 'Open' ? ` <span class="dp-age ${age >= 14 ? 'bad' : age >= 7 ? 'warn' : ''}">${age === 0 ? 'today' : age + ' day' + (age > 1 ? 's' : '') + ' open'}</span>` : ''}</div><div>${esc(f.description) || '<span class="muted">No description</span>'}</div>
+          <div class="dp-fmeta"><span class="dp-cause ${f.cause === 'Accident' ? 'bad' : f.cause === 'Human error' ? 'warn' : ''}">${esc(f.cause)}</span>${f.accountable ? `<span>Responsible: <b>${esc(f.accountable)}</b></span>` : (f.cause !== 'Mechanical' && f.status === 'Open' ? '<span class="dp-majn">No one accountable yet</span>' : '')}${f.due_date ? `<span class="dp-due ${f.status === 'Open' && f.due_date < today ? 'bad' : ''}">Do by ${esc(fmtD(f.due_date))}${f.status === 'Open' && f.due_date < today ? ' (overdue)' : ''}</span>` : ''}${f.incident_id ? `<button class="link" data-finc="${f.incident_id}" type="button">Incident #${f.incident_id}</button>` : ''}</div>${f.action ? `<div class="dp-fact"><b>Action:</b> ${esc(f.action)}</div>` : (f.status === 'Open' ? '<div class="muted">No action recorded yet</div>' : '')}<div class="muted">Reported ${esc(shortDate(f.reported_date))}${f.reported_by ? ' by ' + esc(f.reported_by) : ''}${f.status === 'Closed' ? ` \u00b7 closed ${esc(shortDate(f.closed_date))}${f.closed_note ? ': ' + esc(f.closed_note) : ''}` : ''}</div></div>
+        <div class="row">${f.status === 'Open' ? `<button class="btn" data-fedit="${f.id}" type="button">Update</button>${!f.incident_id && f.cause !== 'Mechanical' ? `<button class="btn" data-frinc="${f.id}" type="button">Report incident</button>` : ''}<button class="btn" data-sev="${f.id}" type="button">${f.severity === 'Major' ? 'Make minor' : 'Make major'}</button><button class="btn primary" data-close="${f.id}" type="button">Close</button>` : `<button class="btn" data-reopen="${f.id}" type="button">Reopen</button>`}<button class="btn danger" data-fdel="${f.id}" type="button">Delete</button></div></div>`; }).join('')}</div>`; }).join('')
       : `<p class="muted">${loading ? 'Loading...' : fTab === 'Open' ? (base.length ? 'No faults match this filter.' : 'No open faults.') : 'No closed faults yet.'}</p>`}`;
-    $('#fAdd').onclick = () => openFault();
+    $('#fAdd').onclick = () => openFault(null);
     $('#fCheck').onclick = () => openCheck(null);
     $('#fXlsx').onclick = () => act(excelFaults);
     const rl = $('#fReload'); if (rl) rl.onclick = () => loadAll(false);
     $$('[data-ft]', el).forEach(b => b.onclick = () => { fTab = b.dataset.ft; paintFaults(); });
     $$('[data-fsev]', el).forEach(b => b.onclick = () => { fSev = b.dataset.fsev; paintFaults(); });
+    $$('[data-fcause]', el).forEach(b => b.onclick = () => { fCause = b.dataset.fcause; paintFaults(); });
+    $$('[data-fedit]', el).forEach(b => b.onclick = () => openFault(P.faults.find(x => x.id === b.dataset.fedit)));
+    $$('[data-finc]', el).forEach(b => b.onclick = () => { const i = (P.incs || []).find(x => x.id === +b.dataset.finc); if (i) openIncident(i); else toast('Incident not found'); });
+    $$('[data-frinc]', el).forEach(b => b.onclick = () => { const f = P.faults.find(x => x.id === b.dataset.frinc); if (f) openIncident(null, { fault_id: f.id, vehicle_id: f.vehicle_id, driver_name: f.accountable, what_happened: [f.item, f.description].filter(Boolean).join(': '), kind: 'Asset damaged' }); });
     $$('[data-fsys]', el).forEach(b => b.onclick = () => { fSys = b.dataset.fsys; paintFaults(); });
     $$('[data-fsafe]', el).forEach(b => b.onclick = () => openSafety(b.dataset.fsafe));
     $$('[data-chk]', el).forEach(b => b.onclick = () => openCheck(b.dataset.chk));
@@ -494,22 +501,36 @@
     $$('[data-reopen]', el).forEach(b => b.onclick = () => guard(id => upd(id, { status: 'Open', closed_date: null, closed_note: '' }))(b.dataset.reopen));
     $$('[data-fdel]', el).forEach(b => b.onclick = () => { if (!confirm('Delete this fault?')) return; guard(id => api('DELETE', 'vehicle_faults?id=eq.' + id))(b.dataset.fdel); });
   }
-  function openFault() {
+  function openFault(f, pre) {
     if (!canEdit()) return toast('Your role cannot log faults.');
-    openModal(`<h3>Log a fault</h3><div class="grid">
-      <label class="span2">Vehicle<select id="lVeh">${vehOptions('', ['Horse', 'Rigid', 'Truck', 'Light vehicle', 'Trailer'])}</select></label>
-      <label>Part or item<input id="lItem" list="lItems" placeholder="Brake lights, Tyres, Engine"><datalist id="lItems">${CHECK_ITEMS.map(i => `<option value="${esc(i)}">`).join('')}</datalist></label>
-      <label>Severity<select id="lSev"><option>Minor</option><option>Major</option></select></label>
-      <label class="span2">What is wrong<input id="lDesc" placeholder="Describe the problem"></label>
-      <label>Date<input id="lDate" type="date" value="${todayISO()}"></label></div>
-      <div class="muted">Major means the vehicle must not go out until it is fixed.</div>
-      <div class="row"><button class="btn primary" id="lOk" type="button">Save fault</button><button class="btn" id="lNo" type="button">Cancel</button></div>`);
+    const a = f || Object.assign({ cause: 'Mechanical', severity: 'Minor', reported_date: todayISO() }, pre || {});
+    openModal(`<h3>${f ? 'Update fault' : 'Log a fault'}</h3><div class="grid">
+      <label class="span2">Vehicle<select id="lVeh">${vehOptions(a.vehicle_id || '', ['Horse', 'Rigid', 'Truck', 'Light vehicle', 'Trailer'])}</select></label>
+      <label>Part or item<input id="lItem" list="lItems" value="${esc(a.item || '')}" placeholder="Brake lights, Tyres, Engine"><datalist id="lItems">${CHECK_ITEMS.map(i => `<option value="${esc(i)}">`).join('')}</datalist></label>
+      <label>Severity<select id="lSev">${['Minor', 'Major'].map(o => `<option${a.severity === o ? ' selected' : ''}>${o}</option>`).join('')}</select></label>
+      <label class="span2">What is wrong<input id="lDesc" value="${esc(a.description || '')}" placeholder="Describe the problem"></label>
+      <label>Cause<select id="lCause">${['Mechanical', 'Human error', 'Accident'].map(o => `<option${a.cause === o ? ' selected' : ''}>${o}</option>`).join('')}</select></label>
+      <label>Date<input id="lDate" type="date" value="${esc(a.reported_date || todayISO())}"></label>
+      <label>Accountable (who is responsible)<input id="lAcc" list="lAccL" value="${esc(a.accountable || '')}" placeholder="Driver or person"><datalist id="lAccL">${P.drivers.map(d => `<option value="${esc(d.name)}">`).join('')}</datalist></label>
+      <label>Do by<input id="lDue" type="date" value="${esc(a.due_date || '')}"></label>
+      <label class="span2">Action taken or planned<input id="lAct" value="${esc(a.action || '')}" placeholder="Sent to workshop, parts ordered, driver warned"></label></div>
+      <div class="muted">Major means the vehicle must not go out until it is fixed. Human error or accident? Save and report incident opens the incident form with this filled in.</div>
+      <div class="row"><button class="btn primary" id="lOk" type="button">${f ? 'Save changes' : 'Save fault'}</button><button class="btn" id="lInc" type="button"${a.cause === 'Mechanical' ? ' hidden' : ''}>${f && f.incident_id ? 'Save and open incident' : 'Save and report incident'}</button><button class="btn" id="lNo" type="button">Cancel</button></div>`);
     $('#lNo').onclick = closeModal;
-    $('#lOk').onclick = () => {
+    $('#lCause').onchange = () => { $('#lInc').hidden = $('#lCause').value === 'Mechanical'; };
+    const save = goInc => {
       const vid = $('#lVeh').value, item = $('#lItem').value.trim(), desc = $('#lDesc').value.trim();
       if (!vid) return toast('Choose a vehicle'); if (!item && !desc) return toast('Say what is wrong');
-      act(async () => { await api('POST', 'vehicle_faults', { vehicle_id: vid, item, description: desc, severity: $('#lSev').value, reported_date: $('#lDate').value || todayISO(), reported_by: who() }); closeModal(); await loadAll(true); }, 'Fault logged');
+      const body = { vehicle_id: vid, item, description: desc, severity: $('#lSev').value, reported_date: $('#lDate').value || todayISO(), cause: $('#lCause').value, accountable: $('#lAcc').value.replace(/\s+/g, ' ').trim(), due_date: $('#lDue').value || null, action: $('#lAct').value.trim() };
+      act(async () => {
+        let fid = f ? f.id : null;
+        if (f) await api('PATCH', 'vehicle_faults?id=eq.' + f.id, body);
+        else { const r = await api('POST', 'vehicle_faults', Object.assign(body, { reported_by: who() })); fid = Array.isArray(r) ? r[0].id : r.id; }
+        closeModal(); await loadAll(true);
+        if (goInc) { const inc = f && f.incident_id ? (P.incs || []).find(x => x.id === f.incident_id) : null; openIncident(inc || null, { fault_id: fid, vehicle_id: vid, driver_name: body.accountable, what_happened: [item, desc].filter(Boolean).join(': '), kind: 'Asset damaged' }); }
+      }, 'Fault saved');
     };
+    $('#lOk').onclick = () => save(false); $('#lInc').onclick = () => save(true);
   }
 
   /* ---------- print and Excel ---------- */
@@ -957,14 +978,14 @@
     addBody(wp, people.sort((a, b) => (a.status === 'Available') - (b.status === 'Available') || a.name.localeCompare(b.name)).map(p => [p.name, p.status, p.assigned]));
     const wf = wb.addWorksheet('Open faults');
     styleSheet(wf, 'Open faults', sub, ['Vehicle', 'Type', 'Item', 'Severity', 'Problem', 'Reported', 'By'], [16, 14, 22, 10, 44, 12, 14]);
-    addBody(wf, faults.map(f => { const v = veh(f.vehicle_id); return [vlabel(v), v ? kindOf(v) : '', f.item, f.severity, f.description, f.reported_date, f.reported_by]; }));
+    addBody(wf, faults.map(f => { const v = veh(f.vehicle_id); return [vlabel(v), v ? kindOf(v) : '', f.item, f.severity, f.description, f.cause, f.accountable, f.action, f.due_date, f.incident_id ? '#' + f.incident_id : '', f.reported_date, f.reported_by]; }));
     const buf = await wb.xlsx.writeBuffer();
     download(`Day plan ${date}.xlsx`, new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   }
   async function excelFaults() {
     await loadScript('exceljs.min.js');
     const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Faults');
-    styleSheet(ws, 'Vehicle faults', 'Printed ' + new Date().toLocaleDateString('en-GB'), ['Vehicle', 'Type', 'Item', 'Severity', 'Problem', 'Reported', 'By', 'Status', 'Closed', 'Closing note'], [16, 14, 22, 10, 44, 12, 14, 9, 12, 30]);
+    styleSheet(ws, 'Vehicle faults', 'Printed ' + new Date().toLocaleDateString('en-GB'), ['Vehicle', 'Type', 'Item', 'Severity', 'Problem', 'Cause', 'Accountable', 'Action', 'Do by', 'Incident', 'Reported', 'By', 'Status', 'Closed', 'Closing note'], [16, 14, 22, 10, 44, 14, 18, 34, 12, 10, 12, 14, 9, 12, 30]);
     addBody(ws, P.faults.slice().sort((a, b) => (a.status === 'Open' ? 0 : 1) - (b.status === 'Open' ? 0 : 1)).map(f => { const v = veh(f.vehicle_id); return [vlabel(v), v ? kindOf(v) : '', f.item, f.severity, f.description, f.reported_date, f.reported_by, f.status, f.closed_date || '', f.closed_note]; }));
     const buf = await wb.xlsx.writeBuffer();
     download(`Vehicle faults ${todayISO()}.xlsx`, new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
@@ -990,7 +1011,7 @@
     };
     const G = [
       ['', [['home', 'Home'], ['plan', 'Dispatch']]],
-      ['Fleet', [['faults', 'Fleet health'], ['safety', 'Safety equipment'], ['fleet', 'Fleet and photos'], ['maint', 'Maintenance'], ['incidents', 'Incidents']]],
+      ['Fleet', [['faults', 'Fault register', 'Faults'], ['safety', 'Safety equipment'], ['fleet', 'Fleet and photos'], ['maint', 'Maintenance'], ['incidents', 'Incidents']]],
       ['Paperwork', [['papers', 'Documents']]],
       ['Work', [['actions', 'Action items'], ['reports', 'Reports'], ['report', 'Management summary']]],
       ['System', [['register', 'Asset register'], ['data', 'Data and sync']]]
@@ -1000,7 +1021,7 @@
     let h = '';
     G.forEach(([g, items]) => {
       if (g) h += `<div class="grp">${esc(g)}</div>`;
-      items.forEach(([k, t]) => { h += `<button type="button" data-go="${k}" class="${MAIN.includes(k) ? '' : 'sec'}${k === 'home' ? ' on' : ''}">${svg(k)}${esc(t)}</button>`; });
+      items.forEach(([k, t, sh]) => { h += `<button type="button" data-go="${k}" class="${MAIN.includes(k) ? '' : 'sec'}${k === 'home' ? ' on' : ''}">${svg(k)}${sh ? `<span class="lg">${esc(t)}</span><span class="sm">${esc(sh)}</span>` : esc(t)}</button>`; });
     });
     h += `<button type="button" class="menu" id="navMenu" aria-haspopup="dialog">${svg('menu')}Menu</button>`;
     nav.innerHTML = h;
@@ -1055,6 +1076,9 @@
     if (bd.length) R.push(['bad', 'Open breakdowns', bd.map(b => vlabel(veh(b.vehicle_id))).join(', '), 'maint']);
     if (out.length) R.push(['warn', 'Documents out 3+ days', out.map(r => vlabel(veh(r.vehicle_id)) + ' ' + r.doc + ' with ' + r.person).join('; '), 'papers']);
     if (inc.length) R.push(['warn', 'Damage not repaired', inc.length + ' incident' + (inc.length > 1 ? 's' : ''), 'incidents']);
+    const fOver = P.faults.filter(f => f.status === 'Open' && f.due_date && f.due_date < today), fNoAcc = P.faults.filter(f => f.status === 'Open' && f.cause !== 'Mechanical' && !f.accountable);
+    if (fOver.length) R.push(['bad', 'Fault actions overdue', fOver.length + ': ' + fOver.slice(0, 4).map(f => vlabel(veh(f.vehicle_id)) + ' ' + (f.item || '')).join(', '), 'faults']);
+    if (fNoAcc.length) R.push(['warn', 'Faults with no one accountable', fNoAcc.length + ' human error or accident faults', 'faults']);
     const ai = (P.acts || []).filter(a => a.status !== 'Done'), aiLate = ai.filter(a => a.due_date && a.due_date < today), aiHigh = ai.filter(a => a.priority === 'High');
     if (ai.length) R.unshift([aiLate.length || aiHigh.length ? 'bad' : 'warn', 'Open action items', ai.length + ' open' + (aiLate.length ? ', ' + aiLate.length + ' overdue' : '') + (aiHigh.length ? ', ' + aiHigh.length + ' high priority' : '') + ': ' + ai.slice(0, 3).map(a => (a.driver_name ? a.driver_name + ': ' : '') + a.issue.slice(0, 40)).join('; '), 'actions']);
     const unfitS = vs.filter(v => ['Grounded', 'Awaiting parts', 'In workshop'].includes(v.status)), sMiss = vs.map(v => ({ v, s: safeState(v) })).filter(x => x.s.miss.length || x.s.exp.some(t => /expired/.test(t))), sNone = vs.filter(v => !safeState(v).audited);
@@ -1325,9 +1349,10 @@
     $$('[data-it]', el).forEach(b => b.onclick = () => { iTab = b.dataset.it; paintInc(); });
     $$('[data-ie]', el).forEach(b => b.onclick = () => openIncident((P.incs || []).find(x => x.id === +b.dataset.ie)));
   }
-  function openIncident(inc) {
-    const a = inc || { inc_date: todayISO(), kind: 'Asset damaged', repair_status: 'Not repaired', photos: [] };
-    openModal(`<h3>${inc ? 'Update incident' : 'Report incident'}</h3><div class="grid">
+  function openIncident(inc, pre) {
+    const a = inc || Object.assign({ inc_date: todayISO(), kind: 'Asset damaged', repair_status: 'Not repaired', photos: [] }, pre || {});
+    const linkFault = (pre && pre.fault_id) || null;
+    openModal(`<h3>${inc ? 'Update incident' : 'Report incident'}</h3>${linkFault ? '<div class="muted">From the fault you just logged. It will be linked to this report.</div>' : ''}<div class="grid">
       <label>Type<select id="inKind">${['Asset damaged', 'Property damage'].map(k => `<option${a.kind === k ? ' selected' : ''}>${k}</option>`).join('')}</select></label>
       <label>Date<input id="inDate" type="date" value="${esc(a.inc_date)}"></label>
       <label class="span2">Vehicle involved (if any)<select id="inVeh">${vehOptions(a.vehicle_id || '', ['Horse', 'Rigid', 'Truck', 'Light vehicle', 'Trailer'], true)}</select></label>
@@ -1353,7 +1378,12 @@
       for (const f of files) photos.push(await uploadPhoto(f));
       const st = $('#inSt').value;
       const body = { kind: $('#inKind').value, inc_date: $('#inDate').value || todayISO(), vehicle_id: vid, property_text: prop, driver_name: $('#inDrv').value.trim(), description: desc, what_happened: what, reported_by: $('#inRep').value.trim(), est_cost: $('#inCost').value === '' ? null : +$('#inCost').value, submitted_to: $('#inSub').value.trim(), action_taken: $('#inAct').value.trim(), repair_status: st, repaired_date: st === 'Repaired' ? (a.repaired_date || todayISO()) : null, photos };
-      if (inc) await api('PATCH', 'incidents?id=eq.' + inc.id, body); else await api('POST', 'incidents', Object.assign(body, { created_by: who() }));
+      if (inc) await api('PATCH', 'incidents?id=eq.' + inc.id, body);
+      else {
+        const r = await api('POST', 'incidents', Object.assign(body, { created_by: who() })), nid = Array.isArray(r) ? r[0].id : r.id;
+        if (linkFault && nid != null) await api('PATCH', 'vehicle_faults?id=eq.' + linkFault, { incident_id: nid });
+      }
+      if (inc && linkFault) await api('PATCH', 'vehicle_faults?id=eq.' + linkFault, { incident_id: inc.id });
       closeModal(); await loadAll(true);
     }, 'Saved');
   }
@@ -1451,7 +1481,7 @@
       vsorted().forEach(v => { const f = fitness(v, today); g[f.k === 'bad' ? 'Unfit' : f.k === 'warn' ? 'Fit, with defects' : f.k === 'mute' ? 'Not checked' : 'Fit'].push(R([v.id, vlabel(v), kindOf(v), f.txt, openFaults(v.id).map(x => (x.item || x.description) + (x.severity === 'Major' ? ' (major)' : '')).join('; ')])); });
       return { title: 'Fleet health status', sub: longDate(today), sections: Object.keys(g).map(k => ({ title: k + ' (' + g[k].length + ')', cols: ['Vehicle', 'Type', 'Status', 'Open faults'], rows: g[k] })) };
     }
-    if (id === 'faults') { const o = P.faults.filter(f => f.status === 'Open'); return { title: 'Open faults', sub: o.length + ' open on ' + longDate(today), sections: [{ cols: ['Vehicle', 'Type', 'Item', 'Severity', 'Problem', 'Reported', 'Days open'], rows: o.sort((a, b) => (a.severity === 'Major' ? 0 : 1) - (b.severity === 'Major' ? 0 : 1)).map(f => { const v = veh(f.vehicle_id); return R([f.vehicle_id, vlabel(v), v ? kindOf(v) : '', f.item, f.severity, f.description, fmtD(f.reported_date), f.reported_date ? -dIn(f.reported_date) : '']); }) }] }; }
+    if (id === 'faults') { const o = P.faults.filter(f => f.status === 'Open'); return { title: 'Open faults', sub: o.length + ' open on ' + longDate(today), sections: [{ cols: ['Vehicle', 'Type', 'Item', 'Severity', 'Problem', 'Cause', 'Accountable', 'Action', 'Do by', 'Reported', 'Days open'], rows: o.sort((a, b) => (a.severity === 'Major' ? 0 : 1) - (b.severity === 'Major' ? 0 : 1)).map(f => { const v = veh(f.vehicle_id); return R([f.vehicle_id, vlabel(v), v ? kindOf(v) : '', f.item, f.severity, f.description, f.cause, f.accountable, f.action, f.due_date ? fmtD(f.due_date) : '', fmtD(f.reported_date), f.reported_date ? -dIn(f.reported_date) : '']); }) }] }; }
     if (id === 'docs') { const d = expDocs().filter(x => x.left <= RP.days); return { title: 'Document expiry', sub: 'Expired and expiring within ' + RP.days + ' days, from ' + longDate(today), sections: [{ cols: ['Vehicle', 'Type', 'Document', 'Expires', 'Days left'], rows: d.map(x => { const v = veh(x.asset_id); return R([x.asset_id, vlabel(v), v ? kindOf(v) : '', x.document_type, fmtD(x.expiry_date), x.left < 0 ? 'Expired ' + (-x.left) + 'd' : x.left]); }) }] }; }
     if (id === 'docsout') return { title: 'Documents out and custody', sub: rangeLbl(), sections: [{ title: 'Out now', cols: ['Vehicle', 'Document', 'With', 'Since', 'Days out'], rows: outNow().map(r => R([r.vehicle_id, vlabel(veh(r.vehicle_id)), r.doc, r.person, fmtD(r.log_date), -dIn(r.log_date)])) }, { title: 'Movement history', cols: ['Date', 'Vehicle', 'Document', 'Action', 'Person', 'Note'], rows: papers().filter(r => inRange(r.log_date)).map(r => R([r.vehicle_id, fmtD(r.log_date), vlabel(veh(r.vehicle_id)), r.doc, r.action, r.person, r.note])) }] };
     if (id === 'plan') {
@@ -1502,7 +1532,7 @@
       const f = P.faults.filter(x => x.vehicle_id === v.id), w = washInfo(v);
       return { title: 'Vehicle history: ' + vlabel(v), sub: kindOf(v) + (v.model ? ' · ' + v.model : '') + ' · ' + fitness(v, today).txt + ' · ' + rangeLbl(), hero: v, sections: [
         { title: 'Documents', cols: ['Document', 'Expires', 'Days left'], rows: expDocs().filter(d => d.asset_id === v.id).map(d => R([null, d.document_type, fmtD(d.expiry_date), d.left < 0 ? 'Expired ' + (-d.left) + 'd' : d.left])) },
-        { title: 'Faults', cols: ['Item', 'Severity', 'Problem', 'Reported', 'Status'], rows: f.map(x => R([null, x.item, x.severity, x.description, fmtD(x.reported_date), x.status + (x.closed_date ? ' ' + fmtD(x.closed_date) : '')])) },
+        { title: 'Faults', cols: ['Item', 'Severity', 'Problem', 'Cause', 'Accountable', 'Action', 'Reported', 'Status'], rows: f.map(x => R([null, x.item, x.severity, x.description, x.cause, x.accountable, x.action, fmtD(x.reported_date), x.status + (x.closed_date ? ' ' + fmtD(x.closed_date) : '')])) },
         { title: 'Breakdowns', cols: ['Date', 'Where', 'What happened', 'Action', 'Status'], rows: (P.bds || []).filter(b => b.vehicle_id === v.id).map(b => R([null, fmtD(b.bd_date), b.location, b.description, b.action_taken, b.status])) },
         { title: 'Incidents', cols: ['Date', 'What happened', 'Damage', 'Est. cost', 'Action', 'Status'], imgs: true, rows: (P.incs || []).filter(i => i.vehicle_id === v.id).map(i => Object.assign(R([null, fmtD(i.inc_date), i.what_happened, i.description, i.est_cost == null ? '' : i.est_cost, i.action_taken, i.repair_status]), { imgs: Array.isArray(i.photos) ? i.photos : [] })) },
         { title: 'Document movements', cols: ['Date', 'Document', 'Action', 'Person'], rows: papers().filter(r => r.vehicle_id === v.id).slice(0, 25).map(r => R([null, fmtD(r.log_date), r.doc, r.action, r.person])) },
