@@ -700,3 +700,23 @@ table.mini th, table.dp-tbl th { background: #0f2547; color: #dbe7fb; text-trans
 .wc-pill.bad { border-left-color: #d93025; background: #fdf3f2; } .wc-pill.warn { border-left-color: #e69500; background: #fff8e8; } .wc-pill.info { border-left-color: #19a7e8; background: #f1f9fe; } .wc-pill.good { border-left-color: #1e9e4a; background: #f0faf3; padding-right: 9px; }
 .wc-pill button { border: 1px solid #b8c2d3; background: #fff; border-radius: 5px; min-width: 30px; min-height: 28px; font-size: 14px; color: #17773a; font-weight: 700; }
 .wc-pill button:active { background: #d9f2e2; }
+
+/* ---- Fleet health detail ---- */
+.dp-sysbar { margin: 4px 0 8px; } .dp-sysbar .chips { margin: 4px 0; }
+.dp-majn { color: #b3261e; }
+.dp-fv { border-left: 4px solid #f0b429; } .dp-fv.major, .dp-sf.major { border-left: 4px solid #d93025; background: #fffafa; }
+.dp-fvh { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; margin-bottom: 4px; } .dp-fvh h4 { margin: 0; }
+.dp-fvc { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dp-fault { border-top: 1px solid #e6e9ef; padding: 8px 0 4px; } .dp-fault.major { border-top-color: #f3c4c0; }
+.dp-ft { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dp-sys { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 99px; background: #e8f1fb; color: #0b5c8a; }
+.dp-age { font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: 99px; background: #eef0f3; color: #4a5565; } .dp-age.warn { background: #fff0cf; color: #8a5a00; } .dp-age.bad { background: #fde1de; color: #a1241b; }
+/* safety checklist cards */
+.dp-sf { border-left: 4px solid #1e9e4a; }
+.dp-sfg { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px; margin: 8px 0 6px; }
+.dp-sfi { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border-radius: 6px; border: 1px solid #dfe4ec; background: #fff; }
+.dp-sfi i { flex: none; width: 10px; height: 10px; margin-top: 4px; border-radius: 50%; background: #8a94a3; }
+.dp-sfi span { display: flex; flex-direction: column; font-size: 13px; line-height: 1.25; } .dp-sfi small { font-size: 11.5px; color: #5b6573; }
+.dp-sfi.good { background: #f0faf3; border-color: #bfe3cb; } .dp-sfi.good i { background: #1e9e4a; box-shadow: 0 0 6px #1e9e4a; }
+.dp-sfi.warn { background: #fff8e8; border-color: #f0d9a0; } .dp-sfi.warn i { background: #e69500; box-shadow: 0 0 6px #e69500; }
+.dp-sfi.bad { background: #fdf3f2; border-color: #f0b9b4; } .dp-sfi.bad i { background: #d93025; box-shadow: 0 0 6px #d93025; } .dp-sfi.bad small { color: #a1241b; font-weight: 700; }

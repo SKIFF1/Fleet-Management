@@ -145,7 +145,7 @@
     return w;
   }
   function paint() {
-    paintHome(); paintPlan(); paintFaults(); paintPapers(); paintMaint(); paintInc(); paintFleet(); paintActions(); if (!($('#view-reports') || {}).hidden) paintReports();
+    paintHome(); paintPlan(); paintFaults(); paintPapers(); paintMaint(); paintInc(); paintFleet(); paintSafety(); paintActions(); if (!($('#view-reports') || {}).hidden) paintReports();
   }
   function paintPlan() {
     const el = $('#view-plan'); if (!el) return;
@@ -438,6 +438,15 @@
   AR.openCheck = openCheck;
 
   /* ---------- fault log ---------- */
+  // Which system of the vehicle a fault belongs to (from the checked item, then the description)
+  const SYS_ORDER = ['Brakes', 'Tyres and wheels', 'Lights', 'Engine and drivetrain', 'Suspension and steering', 'Electrical', 'Glass and mirrors', 'Body and cab', 'Safety equipment', 'Other'];
+  const SYS_RX = [['Brakes', /brake|abs\b|handbrake|air line|airline/i], ['Tyres and wheels', /tyre|tire|wheel|puncture|rim\b|lug|nut/i], ['Lights', /light|indicator|lamp|bulb|headlight|beam/i],
+    ['Engine and drivetrain', /engine|oil|coolant|overheat|leak|gearbox|clutch|turbo|exhaust|fuel|diesel|radiator|transmission|smoke|diff/i], ['Suspension and steering', /suspension|spring|shock|steering|bush|axle|king ?pin|fifth wheel|coupling/i],
+    ['Electrical', /battery|alternator|starter|wiring|fuse|electric|horn|tracker|gps/i], ['Glass and mirrors', /glass|windscreen|mirror|wiper/i], ['Safety equipment', /extinguisher|triangle|first aid|seat ?belt|chock/i],
+    ['Body and cab', /body|door|panel|dent|bumper|seat|cab|bonnet|tailgate|canopy|mudguard|trailer floor|tarpaulin|latch|lock/i]];
+  const sysOf = f => { const t = (f.item || '') + ' ' + (f.description || ''); if (/brake ?(light|lamp)|stop ?light/i.test(t)) return 'Lights'; const m = SYS_RX.find(x => x[1].test(t)); return m ? m[0] : 'Other'; };
+  const faultAge = f => f.reported_date ? Math.max(0, -dIn(f.reported_date)) : 0;
+  let fSys = 'All', fSev = 'All';
   function paintFaults() {
     const el = $('#view-faults'); if (!el) return;
     if (false) { el.innerHTML = '<div class="fc"><h4>Faults</h4><p class="muted">Sign in to use the fault log: Data tab, Cloud sync. Use an office account.</p></div>'; return; }
@@ -445,7 +454,10 @@
     const doneToday = new Set(P.checks.filter(c => c.check_date === today).map(c => c.vehicle_id));
     const notChecked = P.vehicles.filter(v => !doneToday.has(v.id));
     const major = open.filter(f => f.severity === 'Major').length;
-    const list = fTab === 'Open' ? open : fTab === 'Closed' ? closed : [];
+    const base = fTab === 'Open' ? open : fTab === 'Closed' ? closed : [];
+    const sysCount = {}; open.forEach(f => { const k = sysOf(f); (sysCount[k] = sysCount[k] || { n: 0, major: 0 }).n++; if (f.severity === 'Major') sysCount[k].major++; });
+    const list = base.filter(f => (fSys === 'All' || sysOf(f) === fSys) && (fSev === 'All' || f.severity === fSev));
+    const oldest = open.length ? Math.max(...open.map(faultAge)) : 0;
     const byVeh = {}; list.forEach(f => { (byVeh[f.vehicle_id] = byVeh[f.vehicle_id] || []).push(f); });
     el.innerHTML = `
     ${err ? `<div class="fc warnbox"><b>${esc(err)}</b></div>` : ''}
@@ -453,20 +465,26 @@
       <div class="tile ${open.length ? 'warn' : 'good'}"><b>${open.length}</b><span>Open faults</span></div>
       <div class="tile ${major ? 'bad' : 'good'}"><b>${major}</b><span>Unfit (major)</span></div>
       <div class="tile ${notChecked.length ? 'warn' : 'good'}"><b>${notChecked.length}</b><span>Not checked today</span></div>
+      <div class="tile ${oldest >= 14 ? 'bad' : oldest >= 7 ? 'warn' : 'good'}"><b>${oldest}d</b><span>Oldest open fault</span></div>
     </div>
     <div class="row"><button class="btn primary" id="fAdd" type="button">Log a fault</button><button class="btn" id="fCheck" type="button">Daily check</button>
       <button class="btn" id="fXlsx" type="button">Faults to Excel</button>${loading ? '<span class="muted">Loading...</span>' : '<button class="link" id="fReload" type="button">Refresh</button>'}</div>
     <div class="chips">${['Open', 'Closed', 'Not checked today'].map(t => `<button type="button" class="chip${fTab === t ? ' on' : ''}" data-ft="${t}">${t}${t === 'Open' ? ' (' + open.length + ')' : t === 'Not checked today' ? ' (' + notChecked.length + ')' : ''}</button>`).join('')}</div>
+    ${fTab === 'Open' && open.length ? `<div class="dp-sysbar"><div class="chips">${['All', 'Major', 'Minor'].map(k => `<button type="button" class="chip${fSev === k ? ' on' : ''}" data-fsev="${k}">${k === 'All' ? 'All severity' : k}</button>`).join('')}</div>
+      <div class="chips">${['All'].concat(SYS_ORDER.filter(k => sysCount[k])).map(k => `<button type="button" class="chip${fSys === k ? ' on' : ''}" data-fsys="${esc(k)}">${k === 'All' ? 'All systems' : esc(k) + ' (' + sysCount[k].n + (sysCount[k].major ? ', <b class="dp-majn">' + sysCount[k].major + ' major</b>' : '') + ')'}</button>`).join('')}</div></div>` : ''}
     ${fTab === 'Not checked today' ? (notChecked.length ? notChecked.map(v => `<div class="fc"><b>${esc(vlabel(v))}</b> <span class="muted">${esc(kindOf(v))}${v.model ? ' ' + esc(v.model) : ''}</span> <button class="btn" data-chk="${v.id}" type="button">Check</button></div>`).join('') : '<p class="muted">Every vehicle has a check recorded today.</p>')
-      : Object.keys(byVeh).length ? Object.keys(byVeh).map(vid => { const v = veh(vid); return `<div class="fc ${byVeh[vid].some(f => f.severity === 'Major' && f.status === 'Open') ? 'warnbox' : ''}"><h4>${esc(v ? vlabel(v) : 'Vehicle ' + vid)} <span class="muted">${esc(v ? kindOf(v) : '')}</span></h4>
-        ${byVeh[vid].map(f => `<div class="dp-fault"><div><b>${esc(f.item || 'Fault')}</b> ${chip(f.severity, f.severity === 'Major' ? 'bad' : 'warn')}<div>${esc(f.description)}</div><div class="muted">Reported ${esc(shortDate(f.reported_date))}${f.reported_by ? ' by ' + esc(f.reported_by) : ''}${f.status === 'Closed' ? ` · closed ${esc(shortDate(f.closed_date))}${f.closed_note ? ': ' + esc(f.closed_note) : ''}` : ''}</div></div>
-        <div class="row">${f.status === 'Open' ? `<button class="btn" data-sev="${f.id}" type="button">${f.severity === 'Major' ? 'Make minor' : 'Make major'}</button><button class="btn primary" data-close="${f.id}" type="button">Close</button>` : `<button class="btn" data-reopen="${f.id}" type="button">Reopen</button>`}<button class="btn danger" data-fdel="${f.id}" type="button">Delete</button></div></div>`).join('')}</div>`; }).join('')
-      : `<p class="muted">${loading ? 'Loading...' : fTab === 'Open' ? 'No open faults.' : 'No closed faults yet.'}</p>`}`;
+      : Object.keys(byVeh).length ? Object.keys(byVeh).sort((x, y) => (byVeh[y].some(f => f.severity === 'Major') - byVeh[x].some(f => f.severity === 'Major')) || (Math.max(...byVeh[y].map(faultAge)) - Math.max(...byVeh[x].map(faultAge)))).map(vid => { const v = veh(vid), fl = byVeh[vid].slice().sort((p, q) => (q.severity === 'Major') - (p.severity === 'Major') || faultAge(q) - faultAge(p)), maj = fl.some(f => f.severity === 'Major' && f.status === 'Open'); return `<div class="fc dp-fv ${maj ? 'major' : ''}"><div class="dp-fvh"><h4>${esc(v ? vlabel(v) : 'Vehicle ' + vid)} <span class="muted">${esc(v ? kindOf(v) + (v.model ? ' ' + v.model : '') : '')}</span></h4><span class="dp-fvc">${v && v.status ? chip(v.status, /Operational|Standby/.test(v.status) ? 'good' : /Grounded|workshop|parts/i.test(v.status) ? 'bad' : 'warn') : ''}${maj ? chip('UNFIT', 'bad') : chip(fl.length + ' minor', 'warn')}${v ? safeChip(safeState(v)) : ''}<button class="btn" data-fsafe="${vid}" type="button">Safety kit</button></span></div>
+        ${fl.map(f => { const age = faultAge(f), sy = sysOf(f); return `<div class="dp-fault ${f.severity === 'Major' ? 'major' : ''}"><div><div class="dp-ft"><b>${esc(f.item || 'Fault')}</b> ${chip(f.severity, f.severity === 'Major' ? 'bad' : 'warn')} <span class="dp-sys">${esc(sy)}</span>${f.status === 'Open' ? ` <span class="dp-age ${age >= 14 ? 'bad' : age >= 7 ? 'warn' : ''}">${age === 0 ? 'today' : age + ' day' + (age > 1 ? 's' : '') + ' open'}</span>` : ''}</div><div>${esc(f.description) || '<span class="muted">No description</span>'}</div><div class="muted">Reported ${esc(shortDate(f.reported_date))}${f.reported_by ? ' by ' + esc(f.reported_by) : ''}${f.status === 'Closed' ? ` \u00b7 closed ${esc(shortDate(f.closed_date))}${f.closed_note ? ': ' + esc(f.closed_note) : ''}` : ''}</div></div>
+        <div class="row">${f.status === 'Open' ? `<button class="btn" data-sev="${f.id}" type="button">${f.severity === 'Major' ? 'Make minor' : 'Make major'}</button><button class="btn primary" data-close="${f.id}" type="button">Close</button>` : `<button class="btn" data-reopen="${f.id}" type="button">Reopen</button>`}<button class="btn danger" data-fdel="${f.id}" type="button">Delete</button></div></div>`; }).join('')}</div>`; }).join('')
+      : `<p class="muted">${loading ? 'Loading...' : fTab === 'Open' ? (base.length ? 'No faults match this filter.' : 'No open faults.') : 'No closed faults yet.'}</p>`}`;
     $('#fAdd').onclick = () => openFault();
     $('#fCheck').onclick = () => openCheck(null);
     $('#fXlsx').onclick = () => act(excelFaults);
     const rl = $('#fReload'); if (rl) rl.onclick = () => loadAll(false);
     $$('[data-ft]', el).forEach(b => b.onclick = () => { fTab = b.dataset.ft; paintFaults(); });
+    $$('[data-fsev]', el).forEach(b => b.onclick = () => { fSev = b.dataset.fsev; paintFaults(); });
+    $$('[data-fsys]', el).forEach(b => b.onclick = () => { fSys = b.dataset.fsys; paintFaults(); });
+    $$('[data-fsafe]', el).forEach(b => b.onclick = () => openSafety(b.dataset.fsafe));
     $$('[data-chk]', el).forEach(b => b.onclick = () => openCheck(b.dataset.chk));
     const guard = fn => id => { if (!canEdit()) return toast('Your role cannot edit faults.'); act(async () => { await fn(id); await loadAll(true); }); };
     const upd = (id, body) => api('PATCH', 'vehicle_faults?id=eq.' + id, body);
@@ -859,6 +877,7 @@
     const nav = $('.tabs'); if (!nav) return;
     const ic = {
       home: 'M3 11l9-8 9 8v9H3zM9 20v-6h6v6', plan: 'M4 5h16v15H4zM4 10h16M9 3v4M15 3v4', faults: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4',
+      safety: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM8.5 12.5l2.5 2.5 4.5-5',
       fleet: 'M3 7h11v9H3zM14 10h4l3 3v3h-7zM7 19a1.5 1.5 0 100-.01M17 19a1.5 1.5 0 100-.01', maint: 'M14.5 6.5a4 4 0 00-5 5L4 17l3 3 5.5-5.5a4 4 0 005-5l-2.5 2.5-2.5-.5-.5-2.5z',
       incidents: 'M12 3l9 16H3zM12 10v4M12 17v.5', papers: 'M6 3h9l4 4v14H6zM14 3v5h5M9 13h6M9 17h6', actions: 'M4 6l2 2 3-3M12 7h8M4 13l2 2 3-3M12 14h8M4 20h.01M12 20h8',
       reports: 'M7 3h8l4 4v14H7zM14 3v5h5M10 13h6M10 17h6', report: 'M5 4h14v16H5zM8 9h8M8 13h8M8 17h4', register: 'M4 5h16M4 10h16M4 15h16M4 20h16', data: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6',
@@ -866,7 +885,7 @@
     };
     const G = [
       ['', [['home', 'Home'], ['plan', 'Dispatch']]],
-      ['Fleet', [['faults', 'Fleet health'], ['fleet', 'Fleet and safety'], ['maint', 'Maintenance'], ['incidents', 'Incidents']]],
+      ['Fleet', [['faults', 'Fleet health'], ['safety', 'Safety equipment'], ['fleet', 'Fleet and photos'], ['maint', 'Maintenance'], ['incidents', 'Incidents']]],
       ['Paperwork', [['papers', 'Documents']]],
       ['Work', [['actions', 'Action items'], ['reports', 'Reports'], ['report', 'Management summary']]],
       ['System', [['register', 'Asset register'], ['data', 'Data and sync']]]
@@ -935,8 +954,8 @@
     if (ai.length) R.unshift([aiLate.length || aiHigh.length ? 'bad' : 'warn', 'Open action items', ai.length + ' open' + (aiLate.length ? ', ' + aiLate.length + ' overdue' : '') + (aiHigh.length ? ', ' + aiHigh.length + ' high priority' : '') + ': ' + ai.slice(0, 3).map(a => (a.driver_name ? a.driver_name + ': ' : '') + a.issue.slice(0, 40)).join('; '), 'actions']);
     const unfitS = vs.filter(v => ['Grounded', 'Awaiting parts', 'In workshop'].includes(v.status)), sMiss = vs.map(v => ({ v, s: safeState(v) })).filter(x => x.s.miss.length || x.s.exp.some(t => /expired/.test(t))), sNone = vs.filter(v => !safeState(v).audited);
     if (unfitS.length) R.push(['warn', 'Vehicles out of service', unfitS.map(v => vlabel(v) + ' (' + v.status + ')').join(', '), 'fleet']);
-    if (sMiss.length) R.push(['bad', 'Safety equipment missing or expired', sMiss.slice(0, 4).map(x => vlabel(x.v) + ': ' + x.s.miss.concat(x.s.exp.filter(t => /expired/.test(t))).join(', ')).join('; ') + (sMiss.length > 4 ? ' ...' : ''), 'fleet']);
-    if (sNone.length && vs.length) R.push(['mute', 'Safety equipment not audited', sNone.length + ' of ' + vs.length + ' vehicles', 'fleet']);
+    if (sMiss.length) R.push(['bad', 'Safety equipment missing or expired', sMiss.slice(0, 4).map(x => vlabel(x.v) + ': ' + x.s.miss.concat(x.s.exp.filter(t => /expired/.test(t))).join(', ')).join('; ') + (sMiss.length > 4 ? ' ...' : ''), 'safety']);
+    if (sNone.length && vs.length) R.push(['mute', 'Safety equipment not audited', sNone.length + ' of ' + vs.length + ' vehicles', 'safety']);
     const uns = unseenList(seenDays()); if (uns.length && vs.length) R.push(['warn', 'Not seen for ' + seenDays() + '+ days', uns.length + ' assets: ' + uns.slice(0, 5).map(x => vlabel(x.v) + ' (' + (x.s ? -dIn(x.s.date) + 'd' : 'never') + ')').join(', ') + (uns.length > 5 ? ' ...' : ''), 'fleet:Not seen']);
     if (notChecked.length && vs.length) R.push(['mute', 'Not checked today', notChecked.length + ' vehicles', 'faults']);
     const tile = (go, title, stat, cls) => `<button class="dp-mod ${cls || ''}" data-mod="${go}" type="button"><b>${esc(title)}</b><span>${esc(stat)}</span></button>`;
@@ -1055,6 +1074,51 @@
     return { miss, exp, audited, total: items.length, last: rows.reduce((m, x) => x.checked_date > m ? x.checked_date : m, '') };
   }
   const safeChip = st => !st.audited ? chip('Safety not audited', 'mute') : st.miss.length ? chip('Missing: ' + st.miss.join(', '), 'bad') : st.exp.length ? chip(st.exp[0], 'warn') : st.audited < st.total ? chip('Safety part audited', 'warn') : chip('Safety complete', 'ok');
+  /* ---------- safety equipment checklist: one card per vehicle ---------- */
+  let sfKind = 'All', sfState = 'All';
+  function paintSafety() {
+    const el = $('#view-safety'); if (!el) return;
+    const vs = P.vehicles.slice().sort((a, b) => vlabel(a).localeCompare(vlabel(b)));
+    const info = vs.map(v => ({ v, s: safeState(v), rows: safeRows(v.id), items: safeItems(v) }));
+    const gaps = info.filter(x => x.s.miss.length || x.s.exp.length), none = info.filter(x => !x.s.audited), ok = info.filter(x => x.s.audited && !x.s.miss.length && !x.s.exp.length);
+    const KINDS = ['All', 'Truck', 'Light vehicle', 'Trailer'], isK = (v, k) => k === 'All' || (k === 'Truck' ? ['Horse', 'Rigid', 'Truck'].includes(kindOf(v)) : kindOf(v) === k);
+    const shown = info.filter(x => isK(x.v, sfKind) && (sfState === 'All' || (sfState === 'Gaps' && gaps.includes(x)) || (sfState === 'Not audited' && none.includes(x)) || (sfState === 'Complete' && ok.includes(x))));
+    const cell = (x, it) => {
+      const r = x.rows.find(y => y.item === it[0]);
+      if (!r || !r.present) return { c: 'mute', t: 'Not checked', d: '' };
+      if (r.present === 'NA') return { c: 'mute', t: 'N/A', d: '' };
+      if (r.present === 'No') return { c: 'bad', t: 'MISSING', d: '' };
+      const dl = r.expiry ? dIn(r.expiry) : null;
+      if (dl !== null && dl < 0) return { c: 'bad', t: 'EXPIRED', d: fmtD(r.expiry) };
+      if (dl !== null && dl <= 30) return { c: 'warn', t: 'Expires in ' + dl + 'd', d: fmtD(r.expiry) };
+      return { c: 'good', t: 'Present' + (r.qty ? ' x' + r.qty : ''), d: r.expiry ? 'to ' + fmtD(r.expiry) : '' };
+    };
+    el.innerHTML = `${err ? `<div class="fc warnbox"><b>${esc(err)}</b></div>` : ''}
+    <div class="dp-bar"><span class="dp-title"><b>Safety equipment checklist</b> <span class="muted">per truck, light vehicle and trailer</span></span></div>
+    <div class="tiles dash">
+      <div class="tile ${gaps.length ? 'bad' : 'good'}"><b>${gaps.length}</b><span>With missing or expired</span></div>
+      <div class="tile ${none.length ? 'warn' : 'good'}"><b>${none.length}</b><span>Not audited yet</span></div>
+      <div class="tile good"><b>${ok.length}</b><span>Complete</span></div>
+    </div>
+    <div class="row"><button class="btn" id="sfX" type="button">Excel checklist</button></div>
+    <div class="chips">${KINDS.map(k => `<button type="button" class="chip${sfKind === k ? ' on' : ''}" data-sk="${k}">${k}</button>`).join('')}</div>
+    <div class="chips">${['All', 'Gaps', 'Not audited', 'Complete'].map(k => `<button type="button" class="chip${sfState === k ? ' on' : ''}" data-ss="${k}">${k === 'Gaps' ? 'Missing or expired (' + gaps.length + ')' : k === 'Not audited' ? 'Not audited (' + none.length + ')' : k}</button>`).join('')}</div>
+    ${shown.length ? shown.map(x => `<div class="fc dp-sf ${x.s.miss.length || x.s.exp.some(t => /expired/.test(t)) ? 'major' : ''}"><div class="dp-fvh"><h4>${esc(vlabel(x.v))} <span class="muted">${esc(kindOf(x.v))}${x.v.model ? ' ' + esc(x.v.model) : ''}</span></h4><span class="dp-fvc">${safeChip(x.s)}<button class="btn primary" data-sfa="${x.v.id}" type="button">Audit</button></span></div>
+      <div class="dp-sfg">${x.items.map(it => { const c = cell(x, it); return `<div class="dp-sfi ${c.c}"><i></i><span><b>${esc(it[0])}</b><small>${esc(c.t)}${c.d ? ' \u00b7 ' + esc(c.d) : ''}</small></span></div>`; }).join('')}</div>
+      <div class="muted">${x.s.last ? 'Last audited ' + esc(fmtD(x.s.last)) : 'Never audited'}</div></div>`).join('') : '<p class="muted">Nothing matches this filter.</p>'}`;
+    $$('[data-sk]', el).forEach(b => b.onclick = () => { sfKind = b.dataset.sk; paintSafety(); });
+    $$('[data-ss]', el).forEach(b => b.onclick = () => { sfState = b.dataset.ss; paintSafety(); });
+    $$('[data-sfa]', el).forEach(b => b.onclick = () => openSafety(b.dataset.sfa));
+    $('#sfX').onclick = () => act(async () => {
+      await loadScript('exceljs.min.js');
+      const names = SAFETY.map(x => x[0]), wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Safety checklist');
+      styleSheet(ws, 'Safety equipment checklist', 'Printed ' + longDate(todayISO()), ['Vehicle', 'Type'].concat(names, ['Last audited']), [22, 14].concat(names.map(() => 17), [14]));
+      addBody(ws, info.map(x => [vlabel(x.v), kindOf(x.v)].concat(SAFETY.map(it => x.items.includes(it) ? (c => c.t + (c.d ? ' ' + c.d : ''))(cell(x, it)) : '-'), [x.s.last || 'never'])));
+      const buf = await wb.xlsx.writeBuffer();
+      download('Safety checklist ' + todayISO() + '.xlsx', new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    });
+  }
+
   function openSafety(vid) {
     const v = veh(vid); if (!v) return; const rows = safeRows(vid), items = safeItems(v);
     openModal(`<h3>Safety equipment</h3><p><b>${esc(vlabel(v))}</b> <span class="muted">${esc(kindOf(v))}</span></p>
@@ -1391,7 +1455,7 @@
   const prevView = AR.onView, prevAuth = AR.onAuth;
   AR.onView = view => {
     if (prevView) prevView(view);
-    if (['home', 'plan', 'faults', 'papers', 'maint', 'incidents', 'fleet', 'reports', 'actions'].includes(view)) { paint(); if ((P.date !== date || !P.at || Date.now() - Date.parse(P.at) > 60000)) loadAll(true); }
+    if (['home', 'plan', 'faults', 'papers', 'maint', 'incidents', 'fleet', 'safety', 'reports', 'actions'].includes(view)) { paint(); if ((P.date !== date || !P.at || Date.now() - Date.parse(P.at) > 60000)) loadAll(true); }
   };
   AR.onAuth = () => {
     if (prevAuth) prevAuth();
