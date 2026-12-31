@@ -11,7 +11,7 @@ create table if not exists public.day_plan (
   id integer generated always as identity primary key,
   plan_date text not null,
   category text not null default 'Other assignment'
-    check (category in ('Trip', 'Depot logistics', 'Other assignment', 'Workshop / check', 'Support')),
+    check (category in ('Trip', 'Depot logistics', 'Other assignment', 'Reserved', 'Workshop / check', 'Support')),
   vehicle_id uuid references public.assets(id) on delete set null,
   trailer_id uuid references public.assets(id) on delete set null,
   driver_ds_id uuid references public.drivers(id) on delete set null,
@@ -152,3 +152,7 @@ alter table public.incidents add column if not exists submitted_to text not null
 -- doc_handover (applied; signed-in users only, no anon access): one row per trailer documents handover
 --   trailer_id, horse_id, driver_name, docs_given jsonb, docs_not_given jsonb, photos jsonb, status Out/Returned/Returned incomplete, returned_date, docs_returned, return_photos, received_by
 -- faults (applied): cause_type (Mechanical/Human error/Accident), action, accountable, due_date, incident_id -> incidents(id)
+
+-- 31 Dec 2026: Reserved category for the schedule (applied to live database)
+alter table public.day_plan drop constraint if exists day_plan_category_check;
+alter table public.day_plan add constraint day_plan_category_check check (category in ('Trip','Depot logistics','Other assignment','Reserved','Workshop / check','Support'));

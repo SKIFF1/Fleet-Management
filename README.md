@@ -42,3 +42,10 @@ The Plan, Faults and Papers screens use the **fleet-manager-pro** Supabase proje
 - Each asset has **Take** (camera) and **Upload** (gallery/files). Handover photo pickers also accept gallery files.
 - Photo uploads refresh the sign-in first and show the real error if the upload fails.
 - Every device reloads quietly when the app returns to the foreground and once a minute (not while typing or in a dialog). A Refresh link and "updated" time sit on the Fleet screen.
+
+## Schedule (31 Dec 2026)
+- New **Schedule** screen: pick tomorrow, next 3 days, weekend, next 7 days or any range (max 14 days).
+- One card per day: planned trips, reserved vehicles, standby vehicles, standby drivers, off or sick, vehicles out.
+- By vehicle and By driver grids. Click a Standby cell to plan that vehicle for that day. Driver grid sets off, sick, absent or leave per day and shows days worked in the last 14 days.
+- Copy a day to other days with driver rotation (days that already have a plan are never touched). Fill empty day drivers picks the least-worked free driver, shown for approval first.
+- New work type **Reserved** (vehicle held for an operation). The daily WhatsApp text, copy and print now list: Who goes where, Reserved vehicles, Standby vehicles and drivers, and Off, Sick, Leave, Absent by name.

@@ -9,8 +9,8 @@
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const CK = 'dayPlan.v1';
 
-  const CATS = ['Trip', 'Depot logistics', 'Other assignment', 'Workshop / check', 'Support'];
-  const CAT_CLS = { 'Trip': 'info', 'Depot logistics': 'ok', 'Other assignment': 'warn', 'Workshop / check': 'bad', 'Support': 'mute' };
+  const CATS = ['Trip', 'Depot logistics', 'Other assignment', 'Reserved', 'Workshop / check', 'Support'];
+  const CAT_CLS = { 'Trip': 'info', 'Depot logistics': 'ok', 'Other assignment': 'warn', 'Reserved': 'rsv', 'Workshop / check': 'bad', 'Support': 'mute' };
   const ABSENT = ['Off', 'Sick', 'Absent', 'Leave'];
   const CHECK_ITEMS = ['Headlights', 'Indicators', 'Brake lights', 'Mirrors', 'Windscreen and glass', 'Wipers', 'Body and doors', 'Tyres', 'Wheel nuts', 'Horn', 'Seat belts', 'Fire extinguisher and triangle'];
 
@@ -72,13 +72,14 @@
 
   async function loadAll(quiet) {
     if (loading) { again = true; return; } loading = true; err = ''; if (!quiet) paint();
+    const dt = date;
     try {
       const today = todayISO(), lo = addDays(date < today ? date : today, -1), hi = date > today ? date : today;
       const [vehicles, drivers, plan, abs, faults, checks, wash, papers, adocs, dtypes, bds, incs, tom, sights, lastChecks, lastPlan, siteV, acts, safety, wlog, hand] = await Promise.all([
         get('assets?select=id,category,gcf_no,internal_no,plate,description,truck_kind,status,photo_url&order=gcf_no').then(r => r.map(vOut)),
         get('drivers?select=id,name,phone&active=eq.true&order=name'),
-        get('day_plan?select=*&order=id&plan_date=eq.' + date),
-        get('day_absence?select=*&plan_date=eq.' + date),
+        get('day_plan?select=*&order=id&plan_date=eq.' + dt),
+        get('day_absence?select=*&plan_date=eq.' + dt),
         get('vehicle_faults?select=*&order=reported_date.desc,id.desc&limit=800'),
         get('vehicle_checks?select=vehicle_id,check_date,fails,results&check_date=gte.' + lo + '&check_date=lte.' + hi),
         get('wash_plan?select=*'),
@@ -96,7 +97,7 @@
         get('safety_equipment?select=*&limit=6000'),
         get('wash_log?select=*&order=wash_date.desc&limit=4000').catch(() => []),
         get('doc_handover?select=*&order=id.desc&limit=2000').catch(() => [])]);
-      P = { vehicles, drivers, plan, abs, faults, checks, wash, papers, adocs, dtypes, bds, incs, tom, sights, lastChecks, lastPlan, siteV, acts, safety, wlog, hand, date, at: new Date().toISOString() };
+      P = { vehicles, drivers, plan, abs, faults, checks, wash, papers, adocs, dtypes, bds, incs, tom, sights, lastChecks, lastPlan, siteV, acts, safety, wlog, hand, date: dt, at: new Date().toISOString() }; SC.stale = true; if (dt !== date) again = true;
       try { localStorage.setItem(CK, JSON.stringify(P)); } catch (e) { /* quota */ }
     } catch (e) { err = e.message || String(e); if (!quiet) toast(err.slice(0, 140)); }
     loading = false; paint();
@@ -146,7 +147,7 @@
     return w;
   }
   function paint() {
-    paintHome(); paintPlan(); paintFaults(); paintPapers(); paintMaint(); paintInc(); paintFleet(); paintSafety(); paintActions(); if (!($('#view-reports') || {}).hidden) paintReports();
+    paintHome(); paintPlan(); paintSched(); paintFaults(); paintPapers(); paintMaint(); paintInc(); paintFleet(); paintSafety(); paintActions(); if (!($('#view-reports') || {}).hidden) paintReports();
   }
   function paintPlan() {
     const el = $('#view-plan'); if (!el) return;
@@ -265,10 +266,10 @@
     return (withNone ? '<option value="">None</option>' : '<option value="">Choose a vehicle</option>') + order.filter(k => groups[k]).map(k =>
       `<optgroup label="${esc(k)}">${groups[k].map(v => opt(v.id, vlabel(v) + (v.model ? ' ' + v.model : '') + ' - ' + fitness(v, date).txt, sel)).join('')}</optgroup>`).join('');
   }
-  function openAssign(id) {
+  function openAssign(id, pre) {
     if (!canEdit()) return toast('Your role cannot edit the plan.');
     if (P.date !== date) return toast('Still loading, try again in a moment.');
-    const a = id ? P.plan.find(x => x.id === id) : { category: 'Trip' };
+    const a = id ? P.plan.find(x => x.id === id) : Object.assign({ category: 'Trip' }, pre || {});
     if (!a) return;
     const am = absMap();
     const drvOpts = sel => '<option value="">None</option>' + P.drivers.map(d => opt(d.id, d.name + (am[d.id] ? ' (' + am[d.id].status + ')' : ''), sel)).join('');
@@ -901,25 +902,29 @@
     }, 'Marked washed'));
   }
 
-  function waText() {
-    const { rows, people } = dayRows();
-    const L = ['*DAILY PLAN: ' + longDate(date) + '*', ''];
-    if (!rows.length) L.push('Nothing planned.');
-    rows.forEach((r, i) => {
-      const route = [r.from, r.to].filter(Boolean).join(' \u2192 ');
-      L.push('*' + (i + 1) + '. ' + r.vehicle + '*' + (r.status === 'Confirmed' ? ' \u2705' : '') + (r.kind ? ' (' + r.kind + ')' : '') + (r.trailer ? ' + ' + r.trailer : ''));
-      L.push('Day: ' + (r.ds || '-') + ' | Night: ' + (r.ns || '-'));
-      const what = [r.act, route, r.km !== '' ? r.km + ' km' : '', r.notes].filter(Boolean).join(', ');
-      if (what) L.push(what);
-      if (/^Unfit/.test(r.fit)) L.push('\u26A0 ' + r.fit);
-      else if (r.fit && r.fit !== 'Fit') L.push(r.fit);
-      L.push('');
-    });
-    const away = people.filter(p => p.status !== 'Available'), free = people.filter(p => p.status === 'Available' && !p.assigned);
-    if (away.length) { L.push('*Not working*'); away.forEach(p => L.push(p.name + ': ' + p.status)); L.push(''); }
-    if (free.length) L.push('*Available, no truck:* ' + free.map(p => p.name).join(', '));
-    const wd = washDue(); if (wd.length) { L.push(''); L.push('*Wash due (' + wd.length + '):* ' + wd.slice(0, 15).map(x => x.v.gcf_no || x.v.reg).join(', ') + (wd.length > 15 ? ' +' + (wd.length - 15) + ' more' : '')); }
+  /* the text sent out each day: who goes where, reserved vehicles, standby, who is off or sick */
+  function distText(d, plan, am, head) {
+    const x = scDay(d, plan, am), L = [head, ''];
+    const line = (a, i) => { const v = veh(a.vehicle_id), t = veh(a.trailer_id), ds = drv(a.driver_ds_id), ns = drv(a.driver_ns_id);
+      const route = [a.origin, a.destination].filter(Boolean).join(' \u2192 ');
+      const o = ['*' + (i + 1) + '. ' + (v ? vlabel(v) : a.activity || a.category) + '*' + (a.status === 'Confirmed' ? ' \u2705' : '') + (v ? ' (' + kindOf(v) + ')' : '') + (t ? ' + ' + vlabel(t) : ''), 'Day: ' + (ds ? ds.name : '-') + ' | Night: ' + (ns ? ns.name : '-')];
+      const what = [a.activity, route, a.km != null ? a.km + ' km' : '', a.notes].filter(Boolean).join(', '); if (what) o.push(what);
+      if (v) { const f = fitness(v, d); if (f.k === 'bad') o.push('\u26A0 ' + f.txt); }
+      return o.join('\n'); };
+    const work = x.on.filter(a => a.category !== 'Reserved'), rsv = x.on.filter(a => a.category === 'Reserved');
+    L.push('*WHO GOES WHERE*'); if (!work.length) L.push('Nothing planned.'); work.forEach((a, i) => { L.push(line(a, i)); L.push(''); });
+    if (rsv.length) { L.push('*RESERVED VEHICLES*'); rsv.forEach((a, i) => { const v = veh(a.vehicle_id), ds = drv(a.driver_ds_id), ns = drv(a.driver_ns_id), t = veh(a.trailer_id);
+      L.push((i + 1) + '. *' + (v ? vlabel(v) : '-') + '*' + (t ? ' + ' + vlabel(t) : '') + ' for ' + (scWhat(a) === 'Reserved' ? 'operation not stated' : scWhat(a)) + ' | Driver: ' + ([ds && ds.name, ns && ns.name].filter(Boolean).join(' / ') || 'not set')); }); L.push(''); }
+    L.push('*STANDBY VEHICLES:* ' + (x.sbV.map(v => v.gcf_no || v.reg).join(', ') || 'none'));
+    L.push('*STANDBY DRIVERS:* ' + (x.sbD.map(p => p.name).join(', ') || 'none'));
+    ABSENT.forEach(st => { const n = x.offD.filter(p => am[p.id].status === st); if (n.length) L.push('*' + st.toUpperCase() + ':* ' + n.map(p => p.name).join(', ')); });
+    if (x.offV.length) L.push('*VEHICLES OUT:* ' + x.offV.map(v => (v.gcf_no || v.reg) + ' (' + scVehOff(v) + ')').join(', '));
     return L.join('\n').trim();
+  }
+  function waText() {
+    let t = distText(date, P.plan, absMap(), '*DAILY PLAN: ' + longDate(date) + '*');
+    const wd = washDue(); if (wd.length) t += '\n\n*Wash due (' + wd.length + '):* ' + wd.slice(0, 15).map(x => x.v.gcf_no || x.v.reg).join(', ') + (wd.length > 15 ? ' +' + (wd.length - 15) + ' more' : '');
+    return t;
   }
   function shareWa() {
     if (P.date !== date) return toast('Still loading, try again in a moment.');
@@ -1002,6 +1007,7 @@
   (function buildNav() {
     const nav = $('.tabs'); if (!nav) return;
     const ic = {
+      sched: 'M4 5h16v15H4zM4 10h16M8 13h2M12 13h2M8 16h2M12 16h2M9 3v4M15 3v4',
       home: 'M3 11l9-8 9 8v9H3zM9 20v-6h6v6', plan: 'M4 5h16v15H4zM4 10h16M9 3v4M15 3v4', faults: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4',
       safety: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM8.5 12.5l2.5 2.5 4.5-5',
       fleet: 'M3 7h11v9H3zM14 10h4l3 3v3h-7zM7 19a1.5 1.5 0 100-.01M17 19a1.5 1.5 0 100-.01', maint: 'M14.5 6.5a4 4 0 00-5 5L4 17l3 3 5.5-5.5a4 4 0 005-5l-2.5 2.5-2.5-.5-.5-2.5z',
@@ -1010,7 +1016,7 @@
       menu: 'M4 7h16M4 12h16M4 17h16'
     };
     const G = [
-      ['', [['home', 'Home'], ['plan', 'Dispatch']]],
+      ['', [['home', 'Home'], ['plan', 'Dispatch'], ['sched', 'Schedule']]],
       ['Fleet', [['faults', 'Fault register', 'Faults'], ['safety', 'Safety equipment'], ['fleet', 'Fleet and photos'], ['maint', 'Maintenance'], ['incidents', 'Incidents']]],
       ['Paperwork', [['papers', 'Documents']]],
       ['Work', [['actions', 'Action items'], ['reports', 'Reports'], ['report', 'Management summary']]],
@@ -1593,11 +1599,202 @@
     download(r.title.replace(/[^\w ]+/g, '') + ' ' + todayISO() + '.xlsx', new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   }
 
+
+  /* ---------- schedule: several days at once (rotation, planned trips, standby) ---------- */
+  const SC = { from: addDays(todayISO(), 1), to: addDays(todayISO(), 3), tab: 'vehicles', kind: 'Trucks', plan: [], abs: [], key: '', stale: true, busy: false, err: '' };
+  const scKey = () => SC.from + '|' + SC.to;
+  const scDays = () => { const o = []; for (let d = SC.from, n = 0; d <= SC.to && n < 14; d = addDays(d, 1), n++) o.push(d); return o; };
+  const wkd = iso => new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short' });
+  const scOn = d => SC.plan.filter(a => a.plan_date === d);
+  const scAbsMap = d => { const m = {}; SC.abs.filter(a => a.plan_date === d).forEach(a => { m[a.driver_id] = a; }); return m; };
+  const scAway = ['Grounded', 'Awaiting parts', 'In workshop'];
+  function scVehOff(v) {
+    if (openFaults(v.id).some(f => f.severity === 'Major')) return 'Unfit';
+    if (scAway.includes(v.status)) return v.status;
+    return '';
+  }
+  const scVehs = () => P.vehicles.filter(v => !isTrailer(v)).sort((a, b) => vlabel(a).localeCompare(vlabel(b), undefined, { numeric: true }));
+  function scDay(d, on0, am0) {
+    const on = on0 || scOn(d), am = am0 || scAbsMap(d);
+    const used = new Set(on.map(a => a.vehicle_id).filter(Boolean)), usedT = new Set(on.map(a => a.trailer_id).filter(Boolean));
+    const busyD = new Set(); on.forEach(a => { if (a.driver_ds_id) busyD.add(a.driver_ds_id); if (a.driver_ns_id) busyD.add(a.driver_ns_id); });
+    const vs = scVehs();
+    return {
+      on, am, trips: on.filter(a => a.category === 'Trip').length, unconf: on.filter(a => a.status !== 'Confirmed').length,
+      working: vs.filter(v => used.has(v.id)),
+      sbV: vs.filter(v => !used.has(v.id) && !scVehOff(v)), offV: vs.filter(v => !used.has(v.id) && scVehOff(v)),
+      freeTr: P.vehicles.filter(v => isTrailer(v) && !usedT.has(v.id)).length,
+      sbD: P.drivers.filter(x => !am[x.id] && !busyD.has(x.id)), offD: P.drivers.filter(x => am[x.id]), busyD
+    };
+  }
+  function scHist(id) { // days worked in the 14 days before the range
+    const lo = addDays(SC.from, -14), s = new Set();
+    SC.plan.forEach(a => { if (a.plan_date >= lo && a.plan_date < SC.from && (a.driver_ds_id === id || a.driver_ns_id === id)) s.add(a.plan_date); });
+    return s.size;
+  }
+  async function scLoad() {
+    if (SC.busy) return; SC.busy = true; SC.stale = false; const key = scKey();
+    try {
+      const lo = addDays(SC.from, -14);
+      const [plan, abs] = await Promise.all([get(`day_plan?select=*&order=id&plan_date=gte.${lo}&plan_date=lte.${SC.to}`), get(`day_absence?select=*&plan_date=gte.${SC.from}&plan_date=lte.${SC.to}`)]);
+      SC.plan = plan; SC.abs = abs; SC.key = key; SC.err = '';
+    } catch (e) { SC.err = e.message || String(e); }
+    SC.busy = false; if (key !== scKey()) SC.stale = true; paintSched();
+  }
+  function scSet(from, to) {
+    if (!from) return; if (!to || to < from) to = from; if (to > addDays(from, 13)) to = addDays(from, 13);
+    SC.from = from; SC.to = to; SC.stale = true; paintSched();
+  }
+  const scWhat = a => [a.activity, [a.origin, a.destination].filter(Boolean).join(' \u2192 ')].filter(Boolean).join(': ') || a.category;
+  const nmList = (arr, n) => arr.slice(0, n).map(x => x.name || vlabel(x)).join(', ') + (arr.length > n ? ' +' + (arr.length - n) : '');
+  function paintSched() {
+    const el = $('#view-sched'); if (!el || el.hidden) return;
+    if (SC.stale && !SC.busy) scLoad();
+    const days = scDays(), D = {}; days.forEach(d => { D[d] = scDay(d); });
+    const fresh = SC.key === scKey();
+    const tot = days.reduce((n, d) => n + D[d].on.length, 0), trips = days.reduce((n, d) => n + D[d].trips, 0);
+    const today = todayISO();
+    const dow = new Date(today + 'T00:00:00').getDay(), sat = dow === 6 || dow === 0 ? today : addDays(today, 6 - dow), sun = dow === 0 ? today : addDays(sat, 1);
+    const span = days.length;
+    const cards = days.map(d => { const x = D[d]; return `<div class="sc-day"><div class="sc-dh"><b>${esc(wkd(d))} ${esc(shortDate(d))}</b>${dayWord(d) ? chip(dayWord(d), 'info') : ''}</div>
+      <div class="sc-ln"><b>${x.on.length}</b> planned${x.on.some(a => a.category === 'Reserved') ? ` (${x.on.filter(a => a.category === 'Reserved').length} reserved)` : ''}${x.trips ? ` (${x.trips} trip${x.trips > 1 ? 's' : ''})` : ''}${x.unconf ? ` <span class="muted">${x.unconf} not confirmed</span>` : ''}</div>
+      <div class="sc-ln"><span class="pill ok">Standby vehicles ${x.sbV.length}</span> <span class="muted">${esc(nmList(x.sbV.map(v => ({ name: v.gcf_no || v.reg })), 8)) || 'none'}</span></div>
+      <div class="sc-ln"><span class="pill info">Standby drivers ${x.sbD.length}</span> <span class="muted">${esc(nmList(x.sbD, 6)) || 'none'}</span></div>
+      ${x.offD.length ? `<div class="sc-ln"><span class="pill warn">Off or sick ${x.offD.length}</span> <span class="muted">${esc(nmList(x.offD, 6))}</span></div>` : ''}
+      ${x.offV.length ? `<div class="sc-ln"><span class="pill bad">Vehicles out ${x.offV.length}</span> <span class="muted">${esc(nmList(x.offV.map(v => ({ name: v.gcf_no || v.reg })), 6))}</span></div>` : ''}
+      <div class="row"><button class="btn" data-sca="${d}" type="button">Add</button>${x.on.length && days.length > 1 ? `<button class="btn" data-scc="${d}" type="button">Copy to other days</button>` : ''}<button class="btn" data-scd="${d}" type="button">Open day</button></div></div>`; }).join('');
+    let body = '';
+    if (SC.tab === 'vehicles') {
+      const kinds = { Trucks: v => !isTrailer(v) && !isLV(v), 'Light vehicles': v => isLV(v), Trailers: v => isTrailer(v), All: () => true };
+      const list = P.vehicles.filter(kinds[SC.kind] || kinds.All).sort((a, b) => vlabel(a).localeCompare(vlabel(b), undefined, { numeric: true }));
+      const cell = (v, d) => {
+        const as = D[d].on.filter(a => isTrailer(v) ? a.trailer_id === v.id : a.vehicle_id === v.id);
+        if (as.length) return as.map(a => { const ds = drv(a.driver_ds_id), ns = drv(a.driver_ns_id), pr = isTrailer(v) ? veh(a.vehicle_id) : veh(a.trailer_id);
+          return `<div class="sc-a" data-sce="${a.id}" data-d="${d}">${chip(a.category === 'Trip' ? 'Trip' : a.category.split(' ')[0], CAT_CLS[a.category] || 'mute')}${a.status === 'Confirmed' ? ' &#10003;' : ''} ${esc(scWhat(a))}<div class="muted">${isTrailer(v) ? (pr ? 'With ' + esc(vlabel(pr)) : '') : 'D: ' + esc(ds ? ds.name : '-') + ' · N: ' + esc(ns ? ns.name : '-') + (pr ? ' · +' + esc(vlabel(pr)) : '')}</div></div>`; }).join('');
+        if (isTrailer(v)) return `<button class="sc-sb" data-sca="${d}" data-tr="${v.id}" type="button">Free</button>`;
+        const off = scVehOff(v);
+        return off ? chip(off, 'bad') : `<button class="sc-sb" data-sca="${d}" data-v="${v.id}" type="button">Standby +</button>`;
+      };
+      body = `<div class="chips">${Object.keys(kinds).map(k => `<button class="chip${SC.kind === k ? ' on' : ''}" data-sck="${k}" type="button">${esc(k)}</button>`).join('')}</div>
+        <div class="dp-wrap"><table class="mini dp-tbl sc-tbl"><thead><tr><th>Vehicle</th>${days.map(d => `<th>${esc(wkd(d))} ${esc(shortDate(d))}</th>`).join('')}</tr></thead><tbody>
+        ${list.map(v => `<tr><td><b>${esc(vlabel(v))}</b><div class="muted">${esc(kindOf(v))}${v.model ? ' ' + esc(v.model) : ''}</div></td>${days.map(d => `<td>${cell(v, d)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${days.length + 1}" class="muted">No vehicles.</td></tr>`}</tbody></table></div>`;
+    } else {
+      body = `<div class="muted">Rotation check: the Last 14 days column shows how many days each driver worked before this schedule. Use the Standby selector to mark a driver off, sick, absent or on leave.</div>
+        <div class="dp-wrap"><table class="mini dp-tbl sc-tbl"><thead><tr><th>Driver</th><th>Last 14 days</th>${days.map(d => `<th>${esc(wkd(d))} ${esc(shortDate(d))}</th>`).join('')}</tr></thead><tbody>
+        ${P.drivers.map(dr => `<tr><td><b>${esc(dr.name)}</b></td><td>${scHist(dr.id)}</td>${days.map(d => {
+          const x = D[d], ab = x.am[dr.id], as = x.on.filter(a => a.driver_ds_id === dr.id || a.driver_ns_id === dr.id);
+          const sel = `<select class="sc-ab${ab ? ' off' : ''}" data-sab="${d}|${dr.id}" aria-label="Status of ${esc(dr.name)} on ${esc(d)}"><option value="">Standby</option>${ABSENT.map(s => `<option${ab && ab.status === s ? ' selected' : ''}>${s}</option>`).join('')}</select>`;
+          if (as.length && !ab) return `<td>${as.map(a => { const v = veh(a.vehicle_id); return `<div class="sc-a" data-sce="${a.id}" data-d="${d}"><b>${esc(v ? vlabel(v) : a.activity || a.category)}</b> <span class="muted">${a.driver_ds_id === dr.id ? 'day' : 'night'}</span><div class="muted">${esc(scWhat(a))}</div></div>`; }).join('')}</td>`;
+          return `<td>${sel}${ab && as.length ? '<div class="pill bad">Planned but ' + esc(ab.status.toLowerCase()) + '</div>' : ''}</td>`; }).join('')}</tr>`).join('') || `<tr><td colspan="${days.length + 2}" class="muted">No drivers yet.</td></tr>`}</tbody></table></div>`;
+    }
+    el.innerHTML = `
+    <div class="dp-bar"><span class="dp-title"><b>Schedule</b> <span class="muted">${esc(shortDate(SC.from))}${span > 1 ? ' to ' + esc(shortDate(SC.to)) : ''} · ${span} day${span > 1 ? 's' : ''}</span></span>${SC.busy || !fresh ? '<span class="muted">Loading...</span>' : '<button class="link" id="scRe" type="button">Refresh</button>'}</div>
+    <div class="chips"><button class="chip" data-scp="t1" type="button">Tomorrow</button><button class="chip" data-scp="t3" type="button">Next 3 days</button><button class="chip" data-scp="we" type="button">Weekend</button><button class="chip" data-scp="w1" type="button">Next 7 days</button></div>
+    <div class="dp-bar"><button class="btn" id="scPrev" type="button" aria-label="Earlier">&#9664;</button><label class="muted">From <input type="date" id="scF" value="${esc(SC.from)}"></label><label class="muted">To <input type="date" id="scT" value="${esc(SC.to)}"></label><button class="btn" id="scNext" type="button" aria-label="Later">&#9654;</button></div>
+    ${SC.err ? `<div class="fc warnbox"><b>${esc(SC.err)}</b></div>` : ''}
+    <div class="tiles dash"><div class="tile"><b>${tot}</b><span>Assignments</span></div><div class="tile"><b>${trips}</b><span>Trips planned</span></div><div class="tile good"><b>${days.length ? Math.min(...days.map(d => D[d].sbV.length)) : 0}</b><span>Fewest standby vehicles</span></div><div class="tile ${days.some(d => D[d].offD.length) ? 'warn' : ''}"><b>${days.reduce((n, d) => n + D[d].offD.length, 0)}</b><span>Driver days off</span></div></div>
+    <div class="sc-days">${cards}</div>
+    <div class="row"><button class="btn primary" id="scFill" type="button">Fill empty day drivers (fair rotation)</button><button class="btn primary" id="scWa" type="button">WhatsApp</button><button class="btn" id="scCp" type="button">Copy text</button><button class="btn" id="scPr" type="button">Print or PDF</button></div>
+    <div class="chips"><button class="chip${SC.tab === 'vehicles' ? ' on' : ''}" data-sct="vehicles" type="button">By vehicle</button><button class="chip${SC.tab === 'drivers' ? ' on' : ''}" data-sct="drivers" type="button">By driver</button></div>
+    ${body}`;
+    wireSched(el);
+  }
+  async function scEdit(d, id, pre) {
+    if (!canEdit()) return toast('Your role cannot edit the plan.');
+    date = d; if (P.date !== d) { loadAll(true); for (let i = 0; i < 40 && (P.date !== d || loading); i++) await new Promise(r => setTimeout(r, 100)); }
+    if (P.date !== d) return toast('Still loading, try again in a moment.');
+    openAssign(id, pre);
+  }
+  function wireSched(el) {
+    $$('[data-scp]', el).forEach(b => b.onclick = () => { const t = todayISO(), k = b.dataset.scp;
+      if (k === 't1') scSet(addDays(t, 1), addDays(t, 1)); else if (k === 't3') scSet(addDays(t, 1), addDays(t, 3));
+      else if (k === 'w1') scSet(addDays(t, 1), addDays(t, 7)); else { const w = new Date(t + 'T00:00:00').getDay(), s = w === 6 || w === 0 ? t : addDays(t, 6 - w); scSet(s, w === 0 ? t : addDays(s, 1)); } });
+    $('#scF').onchange = e => scSet(e.target.value, SC.to); $('#scT').onchange = e => scSet(SC.from, e.target.value);
+    const n = scDays().length;
+    $('#scPrev').onclick = () => scSet(addDays(SC.from, -n), addDays(SC.from, -1)); $('#scNext').onclick = () => scSet(addDays(SC.to, 1), addDays(SC.to, n));
+    const rl = $('#scRe'); if (rl) rl.onclick = () => { SC.stale = true; paintSched(); };
+    $$('[data-sct]', el).forEach(b => b.onclick = () => { SC.tab = b.dataset.sct; paintSched(); });
+    $$('[data-sck]', el).forEach(b => b.onclick = () => { SC.kind = b.dataset.sck; paintSched(); });
+    $$('[data-sca]', el).forEach(b => b.onclick = () => { const pre = {}; if (b.dataset.v) pre.vehicle_id = b.dataset.v; if (b.dataset.tr) pre.trailer_id = b.dataset.tr; scEdit(b.dataset.sca, null, pre); });
+    $$('[data-sce]', el).forEach(b => b.onclick = () => scEdit(b.dataset.d, +b.dataset.sce));
+    $$('[data-scd]', el).forEach(b => b.onclick = () => { date = b.dataset.scd; loadAll(true); goto('plan'); });
+    $$('[data-scc]', el).forEach(b => b.onclick = () => scCopy(b.dataset.scc));
+    $$('[data-sab]', el).forEach(s => s.onchange = () => {
+      const [d, id] = s.dataset.sab.split('|'), st = s.value;
+      act(async () => {
+        if (!st) { await api('DELETE', `day_absence?plan_date=eq.${d}&driver_id=eq.${id}`); SC.abs = SC.abs.filter(a => !(a.plan_date === d && a.driver_id === id)); }
+        else { const r = await api('POST', 'day_absence?on_conflict=plan_date,driver_id', { plan_date: d, driver_id: id, status: st }, 'resolution=merge-duplicates,return=representation'); SC.abs = SC.abs.filter(a => !(a.plan_date === d && a.driver_id === id)).concat(r || []); }
+        paintSched(); loadAll(true);
+      });
+    });
+    $('#scFill').onclick = scFill; $('#scWa').onclick = () => window.open('https://wa.me/?text=' + encodeURIComponent(scText()), '_blank');
+    $('#scCp').onclick = () => { const t = scText(); (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Copied. Paste into WhatsApp.'), () => { openModal('<h3>Copy this text</h3><textarea id="waT" rows="12" style="width:100%"></textarea><div class="row"><button class="btn" id="waX" type="button">Close</button></div>'); $('#waT').value = t; $('#waX').onclick = closeModal; }); };
+    $('#scPr').onclick = scPrint;
+  }
+  /* copy one day to other days, shifting drivers so everyone rotates */
+  function scCopy(d) {
+    if (!canEdit()) return toast('Your role cannot edit the plan.');
+    const rows = scOn(d); if (!rows.length) return toast('Nothing planned on ' + shortDate(d));
+    const others = scDays().filter(x => x !== d);
+    openModal(`<h3>Copy ${esc(longDate(d))}</h3><div class="muted">${rows.length} assignment${rows.length > 1 ? 's' : ''}. Days that already have a plan are not touched.</div>
+      <div class="sc-pick">${others.map(x => { const n = scOn(x).length; return `<label><input type="checkbox" data-cd="${x}"${n ? ' disabled' : ' checked'}> ${esc(wkd(x))} ${esc(shortDate(x))}${n ? ` <span class="muted">(already has ${n})</span>` : ''}</label>`; }).join('')}</div>
+      <label class="sc-rot"><input type="checkbox" id="cRot" checked> Rotate drivers: each copied day shifts drivers one place, so vehicles get different drivers</label>
+      <div class="row"><button class="btn primary" id="cOk" type="button">Copy</button><button class="btn" id="cNo" type="button">Cancel</button></div>`);
+    $('#cNo').onclick = closeModal;
+    $('#cOk').onclick = () => {
+      const picks = $$('[data-cd]').filter(c => c.checked).map(c => c.dataset.cd), rot = $('#cRot').checked;
+      if (!picks.length) return toast('Tick at least one day');
+      act(async () => {
+        const keep = ['category', 'vehicle_id', 'trailer_id', 'activity', 'origin', 'destination', 'km', 'notes'];
+        const dsL = rows.map(r => r.driver_ds_id), nsL = rows.map(r => r.driver_ns_id), pool = l => l.filter(Boolean);
+        let made = 0, dropped = 0; const body = [];
+        picks.forEach((t, j) => {
+          const am = scAbsMap(t), k = j + 1;
+          const pick = (l, i) => { const p = pool(l); if (!l[i]) return null; let id = l[i]; if (rot && p.length > 1) id = p[(p.indexOf(l[i]) + k) % p.length]; if (am[id]) { dropped++; return null; } return id; };
+          rows.forEach((r, i) => { const o = { plan_date: t, status: 'Planned', created_by: who(), created_at: new Date().toISOString() }; keep.forEach(c => { o[c] = r[c]; }); o.driver_ds_id = pick(dsL, i); o.driver_ns_id = pick(nsL, i); body.push(o); made++; });
+        });
+        await api('POST', 'day_plan', body); closeModal(); SC.stale = true; await loadAll(true);
+        toast(`${made} copied to ${picks.length} day${picks.length > 1 ? 's' : ''}.` + (dropped ? ` ${dropped} driver slot${dropped > 1 ? 's' : ''} left empty (off or sick).` : ''));
+      });
+    };
+  }
+  /* suggest day-shift drivers for assignments that have none, least-worked first */
+  function scFill() {
+    if (!canEdit()) return toast('Your role cannot edit the plan.');
+    const use = {}; P.drivers.forEach(x => { use[x.id] = scHist(x.id); });
+    const days = scDays(), props = [];
+    days.forEach(d => scOn(d).forEach(a => { [a.driver_ds_id, a.driver_ns_id].forEach(id => { if (id) use[id] = (use[id] || 0) + 1; }); }));
+    days.forEach(d => {
+      const x = scDay(d), taken = new Set(x.busyD);
+      x.on.filter(a => !a.driver_ds_id && a.vehicle_id && a.category !== 'Workshop / check').forEach(a => {
+        const c = P.drivers.filter(p => !x.am[p.id] && !taken.has(p.id)).sort((p, q) => (use[p.id] || 0) - (use[q.id] || 0) || p.name.localeCompare(q.name))[0];
+        if (!c) return; taken.add(c.id); use[c.id] = (use[c.id] || 0) + 1; props.push({ a, d, c });
+      });
+    });
+    if (!props.length) return toast('Nothing to fill: every assignment has a day driver, or no drivers are free.');
+    openModal(`<h3>Suggested day drivers</h3><div class="muted">Picked from drivers who are free that day, fewest days worked first. Nothing is saved until you apply.</div>
+      <div class="dp-wrap"><table class="mini"><thead><tr><th>Day</th><th>Vehicle</th><th>Driver</th></tr></thead><tbody>${props.map(p => `<tr><td>${esc(wkd(p.d))} ${esc(shortDate(p.d))}</td><td>${esc(vlabel(veh(p.a.vehicle_id)))}</td><td><b>${esc(p.c.name)}</b></td></tr>`).join('')}</tbody></table></div>
+      <div class="row"><button class="btn primary" id="fOk" type="button">Apply ${props.length}</button><button class="btn" id="fNo" type="button">Cancel</button></div>`);
+    $('#fNo').onclick = closeModal;
+    $('#fOk').onclick = () => act(async () => { for (const p of props) await api('PATCH', 'day_plan?id=eq.' + p.a.id, { driver_ds_id: p.c.id }); closeModal(); SC.stale = true; await loadAll(true); }, props.length + ' drivers assigned');
+  }
+  function scText() {
+    return scDays().map(d => distText(d, scOn(d), scAbsMap(d), '*SCHEDULE: ' + longDate(d).toUpperCase() + '*')).join('\n\n------------------\n\n');
+  }
+  function scPrint() {
+    const root = document.createElement('div'); root.id = 'dpPrint';
+    root.innerHTML = `<h1>Schedule: ${esc(shortDate(SC.from))}${SC.to > SC.from ? ' to ' + esc(shortDate(SC.to)) : ''}</h1>` + scDays().map(d => { const x = scDay(d); return `<h2>${esc(longDate(d))}</h2>
+      <table><thead><tr><th>Vehicle</th><th>Trailer</th><th>Day shift</th><th>Night shift</th><th>Work</th><th>Km</th></tr></thead><tbody>${x.on.length ? x.on.map(a => { const v = veh(a.vehicle_id), t = veh(a.trailer_id), ds = drv(a.driver_ds_id), ns = drv(a.driver_ns_id);
+        return `<tr><td>${esc(v ? vlabel(v) : a.activity)}</td><td>${esc(t ? vlabel(t) : '')}</td><td>${esc(ds ? ds.name : '')}</td><td>${esc(ns ? ns.name : '')}</td><td>${esc(a.category)}: ${esc(scWhat(a))}</td><td>${a.km == null ? '' : esc(a.km)}</td></tr>`; }).join('') : '<tr><td colspan="6">Nothing planned.</td></tr>'}</tbody></table>
+      <p><b>Standby vehicles:</b> ${esc(x.sbV.map(v => v.gcf_no || v.reg).join(', ') || 'none')}<br><b>Standby drivers:</b> ${esc(x.sbD.map(p => p.name).join(', ') || 'none')}${ABSENT.map(st => { const n = x.offD.filter(p => x.am[p.id].status === st); return n.length ? '<br><b>' + st + ':</b> ' + esc(n.map(p => p.name).join(', ')) : ''; }).join('')}</p>`; }).join('');
+    printRoot(root);
+  }
+
   /* ---------- wiring ---------- */
   const prevView = AR.onView, prevAuth = AR.onAuth;
   AR.onView = view => {
     if (prevView) prevView(view);
-    if (['home', 'plan', 'faults', 'papers', 'maint', 'incidents', 'fleet', 'safety', 'reports', 'actions'].includes(view)) { paint(); if ((P.date !== date || !P.at || Date.now() - Date.parse(P.at) > 60000)) loadAll(true); }
+    if (['home', 'plan', 'sched', 'faults', 'papers', 'maint', 'incidents', 'fleet', 'safety', 'reports', 'actions'].includes(view)) { paint(); if ((P.date !== date || !P.at || Date.now() - Date.parse(P.at) > 60000)) loadAll(true); }
   };
   AR.onAuth = () => {
     if (prevAuth) prevAuth();
