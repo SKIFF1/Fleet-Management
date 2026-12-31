@@ -32,7 +32,7 @@
   const fIn = o => { const m = { vehicle_id: 'asset_id', item: 'checklist_item', description: 'detail', reported_by: 'reported_name', closed_note: 'closed_note', severity: 'severity', status: 'status' }, x = {}; Object.keys(o).forEach(k => { if (m[k]) x[m[k]] = o[k]; else if (k === 'reported_date') x.reported_at = o[k] ? o[k] + 'T12:00:00Z' : null; else if (k === 'closed_date') x.closed_at = o[k] ? o[k] + 'T12:00:00Z' : null; }); return x; };
   const vOut = r => ({ id: r.id, reg: r.plate || r.gcf_no || r.internal_no || '', model: r.description || '', vehicle_type: r.category === 'Trailer' ? 'Trailer' : r.category === 'Light vehicle' ? 'Pickup / LDV' : 'Heavy duty', gcf_no: r.gcf_no || '', truck_kind: r.truck_kind || null, status: r.status, photo_url: r.photo_url || '' });
   /* evidence trail: every change is written to the append-only activity_log with a server timestamp */
-  const ENT = { day_plan: 'Dispatch', day_absence: 'Absence', vehicle_checks: 'Daily check', faults: 'Fault', wash_plan: 'Washing', doc_log: 'Documents', breakdowns: 'Breakdown', incidents: 'Incident', action_items: 'Action item', safety_equipment: 'Safety equipment', assets: 'Asset', asset_documents: 'Document expiry', drivers: 'Driver', sightings: 'Seen' };
+  const ENT = { day_plan: 'Dispatch', day_absence: 'Absence', vehicle_checks: 'Daily check', faults: 'Fault', wash_plan: 'Washing', doc_handover: 'Document handover', doc_log: 'Documents', breakdowns: 'Breakdown', incidents: 'Incident', action_items: 'Action item', safety_equipment: 'Safety equipment', assets: 'Asset', asset_documents: 'Document expiry', drivers: 'Driver', sightings: 'Seen' };
   function logAct(method, path, body, tok) {
     try {
       const t = path.split('?')[0].split('/')[0]; if (!ENT[t]) return;
@@ -74,7 +74,7 @@
     if (loading) { again = true; return; } loading = true; err = ''; paint();
     try {
       const today = todayISO(), lo = addDays(date < today ? date : today, -1), hi = date > today ? date : today;
-      const [vehicles, drivers, plan, abs, faults, checks, wash, papers, adocs, dtypes, bds, incs, tom, sights, lastChecks, lastPlan, siteV, acts, safety, wlog] = await Promise.all([
+      const [vehicles, drivers, plan, abs, faults, checks, wash, papers, adocs, dtypes, bds, incs, tom, sights, lastChecks, lastPlan, siteV, acts, safety, wlog, hand] = await Promise.all([
         get('assets?select=id,category,gcf_no,internal_no,plate,description,truck_kind,status,photo_url&order=gcf_no').then(r => r.map(vOut)),
         get('drivers?select=id,name,phone&active=eq.true&order=name'),
         get('day_plan?select=*&order=id&plan_date=eq.' + date),
@@ -94,8 +94,9 @@
         get('site_verifications?select=asset_id,date_sighted,sighted_on_site&sighted_on_site=eq.true&limit=3000').catch(() => []),
         get('action_items?select=*&order=id.desc&limit=1500'),
         get('safety_equipment?select=*&limit=6000'),
-        get('wash_log?select=*&order=wash_date.desc&limit=4000').catch(() => [])]);
-      P = { vehicles, drivers, plan, abs, faults, checks, wash, papers, adocs, dtypes, bds, incs, tom, sights, lastChecks, lastPlan, siteV, acts, safety, wlog, date, at: new Date().toISOString() };
+        get('wash_log?select=*&order=wash_date.desc&limit=4000').catch(() => []),
+        get('doc_handover?select=*&order=id.desc&limit=2000').catch(() => [])]);
+      P = { vehicles, drivers, plan, abs, faults, checks, wash, papers, adocs, dtypes, bds, incs, tom, sights, lastChecks, lastPlan, siteV, acts, safety, wlog, hand, date, at: new Date().toISOString() };
       try { localStorage.setItem(CK, JSON.stringify(P)); } catch (e) { /* quota */ }
     } catch (e) { err = e.message || String(e); if (!quiet) toast(err.slice(0, 140)); }
     loading = false; paint();
@@ -640,13 +641,16 @@
     const out = outNow(), q = pQ.toLowerCase();
     const hist = papers().filter(r => { const v = veh(r.vehicle_id); return !q || (vlabel(v) + ' ' + r.doc + ' ' + r.person + ' ' + r.action).toLowerCase().includes(q); }).slice(0, 150);
     el.innerHTML = `${err ? `<div class="fc warnbox"><b>${esc(err)}</b></div>` : ''}
-    <div class="row"><button class="btn primary" id="pAdd" type="button">Record documents</button><button class="btn" id="pX" type="button">Excel</button>${loading ? '<span class="muted">Loading...</span>' : '<button class="link" id="pRe" type="button">Refresh</button>'}</div>
-    <div class="chips">${['Expiry', 'Custody'].map(t => `<button type="button" class="chip${dTab === t ? ' on' : ''}" data-dt="${t}">${t === 'Expiry' ? 'Expiry dates' : 'Who has the documents'}</button>`).join('')}</div>
+    <div class="row"><button class="btn primary" id="hvAdd" type="button">New trailer handover</button><button class="btn" id="pAdd" type="button">Other document record</button><button class="btn" id="pX" type="button">Excel</button>${loading ? '<span class="muted">Loading...</span>' : '<button class="link" id="pRe" type="button">Refresh</button>'}</div>
+    <div class="chips">${['Handover', 'Expiry', 'Custody'].map(t => `<button type="button" class="chip${dTab === t ? ' on' : ''}" data-dt="${t}">${t === 'Handover' ? 'Trailer handovers' + ((P.hand || []).some(h => h.status !== 'Returned') ? ' (' + (P.hand || []).filter(h => h.status !== 'Returned').length + ' out)' : '') : t === 'Expiry' ? 'Expiry dates' : 'Who has the documents'}</button>`).join('')}
+    ${dTab === 'Handover' ? paintHandover() : ''}</div>
     ${dTab === 'Expiry' ? `<div class="fc"><h4>Expired and expiring (60 days)</h4>${paintExpiry()}</div>` : ''}
     ${dTab === 'Custody' ? `<div class="fc"><h4>Documents out now (${out.length})</h4>${out.length ? `<div class="dp-wrap"><table class="mini dp-tbl"><thead><tr><th>Vehicle</th><th>Type</th><th>Document</th><th>With</th><th>Since</th><th></th></tr></thead><tbody>${out.map(r => { const v = veh(r.vehicle_id); return `<tr><td><b>${esc(vlabel(v))}</b></td><td>${esc(v ? kindOf(v) : '')}</td><td>${esc(r.doc)}</td><td>${esc(r.person)}</td><td>${esc(shortDate(r.log_date))}</td><td><button class="btn" data-pret="${r.id}" type="button">Returned</button></td></tr>`; }).join('')}</tbody></table></div>` : '<p class="muted">No documents are out.</p>'}</div>
     <div class="fc"><h4>History</h4><input id="pQ" type="search" placeholder="Search vehicle, document or person" value="${esc(pQ)}" style="width:100%">
     ${hist.length ? `<div class="dp-wrap"><table class="mini dp-tbl"><thead><tr><th>Date</th><th>Vehicle</th><th>Document</th><th>Action</th><th>Person</th><th>New expiry</th><th>Note</th></tr></thead><tbody>${hist.map(r => { const v = veh(r.vehicle_id); return `<tr><td>${esc(shortDate(r.log_date))}</td><td>${esc(vlabel(v))}</td><td>${esc(r.doc)}</td><td>${esc(r.action)}</td><td>${esc(r.person)}</td><td>${esc(r.expiry)}</td><td>${esc(r.note)}</td></tr>`; }).join('')}</tbody></table></div>` : '<p class="muted">Nothing recorded yet.</p>'}</div>` : ''}`;
     $('#pAdd').onclick = () => openPaper(null);
+    $('#hvAdd').onclick = () => openHandover();
+    bindHandover(el);
     $('#pX').onclick = () => act(excelPapers);
     const re = $('#pRe'); if (re) re.onclick = () => loadAll(false);
     $$('[data-dt]', el).forEach(b => b.onclick = () => { dTab = b.dataset.dt; paintPapers(); });
@@ -654,6 +658,104 @@
     const pq = $('#pQ'); if (pq) pq.oninput = e => { pQ = e.target.value; const p = e.target.selectionStart; paintPapers(); const n = $('#pQ'); n.focus(); n.setSelectionRange(p, p); };
     $$('[data-pret]', el).forEach(b => b.onclick = () => { const r = papers().find(x => x.id === +b.dataset.pret); if (r) openPaper(r); });
   }
+  /* ---------- trailer document handover: which documents were given, with which horse, to whom, with photo evidence ---------- */
+  const asList = v => Array.isArray(v) ? v : (typeof v === 'string' ? (() => { try { return JSON.parse(v); } catch (e) { return []; } })() : []);
+  const stillOut = h => asList(h.docs_given).filter(d => !asList(h.docs_returned).includes(d));
+  function paintHandover() {
+    const q = hvQ.toLowerCase(), all = P.hand || [];
+    const list = all.filter(h => (hvAll || h.status !== 'Returned') && (!q || (vlabel(veh(h.trailer_id)) + ' ' + vlabel(veh(h.horse_id)) + ' ' + h.driver_name).toLowerCase().includes(q)));
+    const out = all.filter(h => h.status !== 'Returned'), noDocs = all.filter(h => asList(h.docs_not_given).length).length;
+    return `<div class="tiles dash"><div class="tile ${out.length ? 'warn' : 'good'}"><b>${out.length}</b><span>Handed out, not returned</span></div><div class="tile"><b>${all.length}</b><span>Handovers recorded</span></div><div class="tile ${noDocs ? 'warn' : 'good'}"><b>${noDocs}</b><span>With documents not given</span></div></div>
+    <div class="chips"><button type="button" class="chip${hvAll ? '' : ' on'}" data-hvf="out">Not returned (${out.length})</button><button type="button" class="chip${hvAll ? ' on' : ''}" data-hvf="all">All (${all.length})</button><input id="hvQ" type="search" placeholder="Search trailer, horse or driver" value="${esc(hvQ)}" style="flex:1;min-width:160px"></div>
+    ${list.length ? list.map(h => { const t = veh(h.trailer_id), ho = veh(h.horse_id), gv = asList(h.docs_given), ng = asList(h.docs_not_given), so = stillOut(h), ph = asList(h.photos);
+      return `<div class="fc dp-hv ${h.status === 'Returned' ? 'done' : h.status === 'Returned incomplete' ? 'bad' : 'out'}"><div class="dp-fvh"><h4>${esc(t ? vlabel(t) : 'Trailer')} <span class="muted">with ${ho ? esc(vlabel(ho)) : 'no horse recorded'}</span></h4><span class="dp-fvc">${chip(h.status, h.status === 'Returned' ? 'good' : h.status === 'Out' ? 'warn' : 'bad')}</span></div>
+        <div><b>${esc(h.driver_name)}</b> <span class="muted">\u00b7 ${esc(fmtD(h.handover_date))}${h.given_by ? ' \u00b7 given by ' + esc(h.given_by) : ''}</span></div>
+        <div class="dp-docs">${gv.map(d => `<span class="dp-dg">&#10003; ${esc(d)}</span>`).join('')}${ng.map(d => `<span class="dp-dn">&#10007; ${esc(d)} not given</span>`).join('')}</div>
+        ${h.status === 'Out' ? '' : `<div class="muted">Returned ${esc(fmtD(h.returned_date))}${h.received_by ? ' to ' + esc(h.received_by) : ''}${so.length ? '. <b class="dp-majn">Still with driver: ' + esc(so.join(', ')) + '</b>' : ''}${h.return_note ? ' \u00b7 ' + esc(h.return_note) : ''}</div>`}
+        ${h.note ? `<div class="muted">${esc(h.note)}</div>` : ''}
+        ${ph.length || asList(h.return_photos).length ? `<div class="dp-thumbs">${ph.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="Evidence photo" loading="lazy"></a>`).join('')}${asList(h.return_photos).map(u => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="Return photo" loading="lazy"></a>`).join('')}</div>` : ''}
+        <div class="row">${h.status !== 'Returned' ? `<button class="btn primary" data-hvr="${h.id}" type="button">Documents returned</button>` : ''}<button class="btn" data-hvp="${h.id}" type="button">Print slip</button></div></div>`; }).join('') : `<p class="muted">${all.length ? 'Nothing matches.' : 'No handovers yet. Tap New trailer handover when you give a trailer\u2019s documents to a driver.'}</p>`}`;
+  }
+  function bindHandover(el) {
+    $$('[data-hvf]', el).forEach(b => b.onclick = () => { hvAll = b.dataset.hvf === 'all'; paintPapers(); });
+    const q = $('#hvQ', el); if (q) q.oninput = e => { hvQ = e.target.value; const p = e.target.selectionStart; paintPapers(); const n = $('#hvQ'); n.focus(); n.setSelectionRange(p, p); };
+    $$('[data-hvr]', el).forEach(b => b.onclick = () => openHandReturn((P.hand || []).find(x => String(x.id) === b.dataset.hvr)));
+    $$('[data-hvp]', el).forEach(b => b.onclick = () => printHandover((P.hand || []).find(x => String(x.id) === b.dataset.hvp)));
+  }
+  function openHandover() {
+    const names = docNames(), today = todayISO();
+    openModal(`<h3>Trailer document handover</h3><div class="muted">Tick only the documents you are giving. Anything left unticked is recorded as NOT given.</div>
+      <div class="grid"><label>Date<input id="hvD" type="date" value="${today}"></label>
+      <label>Trailer<select id="hvT">${vehOptions('', ['Trailer'])}</select></label>
+      <label>Paired with (horse or truck)<select id="hvH">${vehOptions('', ['Horse', 'Rigid', 'Truck'], true)}</select></label>
+      <label>Given to (driver)<input id="hvP" list="hvPl" placeholder="Driver name"><datalist id="hvPl">${P.drivers.map(d => `<option value="${esc(d.name)}">`).join('')}</datalist></label></div>
+      <div class="dp-hvdocs" id="hvDocs"></div>
+      <div class="row"><button class="btn" id="hvAllT" type="button">Tick all</button><span class="muted" id="hvSum"></span></div>
+      <label class="span2">Photo evidence of the documents handed over<input id="hvPh" type="file" accept="image/*" capture="environment" multiple></label>
+      <label class="span2">Note<input id="hvN" placeholder="Optional"></label>
+      <div class="row"><button class="btn primary" id="hvOk" type="button">Save handover</button><button class="btn" id="hvNo" type="button">Cancel</button></div>`);
+    const paintDocs = () => {
+      const tid = $('#hvT').value, keep = new Set($$('[data-hd]').filter(c => c.checked).map(c => c.dataset.hd));
+      $('#hvDocs').innerHTML = names.map(n => { const rec = (P.adocs || []).find(d => d.asset_id === tid && d.document_type === n), st = !tid ? '' : !rec ? 'no record on file' : rec.expiry_date ? (dIn(rec.expiry_date) < 0 ? 'EXPIRED ' + fmtD(rec.expiry_date) : 'valid to ' + fmtD(rec.expiry_date)) : 'on file';
+        return `<label class="chk dp-hd"><input type="checkbox" data-hd="${esc(n)}"${keep.has(n) ? ' checked' : ''}><span><b>${esc(n)}</b><small class="${/EXPIRED/.test(st) ? 'bad' : ''}">${esc(st)}</small></span></label>`; }).join('');
+      $$('[data-hd]').forEach(c => c.onchange = sum); sum();
+    };
+    const sum = () => { const t = $$('[data-hd]'), g = t.filter(c => c.checked).length; $('#hvSum').textContent = g + ' of ' + t.length + ' given' + (g < t.length ? '. Not given: ' + t.filter(c => !c.checked).map(c => c.dataset.hd).join(', ') : ''); };
+    $('#hvT').onchange = () => {
+      paintDocs(); const tid = $('#hvT').value, d = $('#hvD').value;   // pair from the day plan when this trailer is planned
+      const pl = (P.plan || []).concat(P.tom || []).find(a => a.trailer_id === tid && a.vehicle_id);
+      if (pl) { if (!$('#hvH').value) $('#hvH').value = pl.vehicle_id; const dr = drv(pl.driver_ds_id) || drv(pl.driver_ns_id); if (dr && !$('#hvP').value) $('#hvP').value = dr.name; }
+    };
+    paintDocs();
+    $('#hvAllT').onclick = () => { const t = $$('[data-hd]'), all = t.every(c => c.checked); t.forEach(c => { c.checked = !all; }); sum(); };
+    $('#hvNo').onclick = closeModal;
+    $('#hvOk').onclick = () => act(async () => {
+      const tid = $('#hvT').value, hid = $('#hvH').value || null, who2 = $('#hvP').value.replace(/\s+/g, ' ').trim();
+      if (!tid) throw new Error('Choose the trailer'); if (!who2) throw new Error('Enter who the documents are given to');
+      const tick = $$('[data-hd]'), given = tick.filter(c => c.checked).map(c => c.dataset.hd), notGiven = tick.filter(c => !c.checked).map(c => c.dataset.hd);
+      if (!given.length && !confirm('No documents are ticked. Save as: no documents given?')) return;
+      const files = [...($('#hvPh').files || [])], photos = [];
+      if (files.length) toast('Uploading photos...');
+      for (const f of files) photos.push(await uploadPhoto(f, 'handover/'));
+      const day = $('#hvD').value || todayISO(), ho = veh(hid);
+      await api('POST', 'doc_handover', { handover_date: day, trailer_id: tid, horse_id: hid, driver_name: who2, docs_given: given, docs_not_given: notGiven, photos, note: $('#hvN').value.trim(), given_by: who(), status: 'Out' });
+      if (given.length) await api('POST', 'doc_log', given.map(doc => ({ vehicle_id: tid, doc, action: 'Given out', person: who2, log_date: day, expiry: '', note: 'Handover' + (ho ? ' with ' + vlabel(ho) : ''), created_by: who() })));
+      closeModal(); await loadAll(true);
+    }, 'Handover saved');
+  }
+  function openHandReturn(h) {
+    if (!h) return; const gv = stillOut(h), t = veh(h.trailer_id);
+    openModal(`<h3>Documents returned</h3><p><b>${esc(t ? vlabel(t) : 'Trailer')}</b> <span class="muted">from ${esc(h.driver_name)}, given ${esc(fmtD(h.handover_date))}</span></p>
+      <div class="muted">Tick what came back. Anything unticked stays recorded as still with the driver.</div>
+      <div class="dp-hvdocs">${gv.map(n => `<label class="chk dp-hd"><input type="checkbox" data-hrd="${esc(n)}" checked><span><b>${esc(n)}</b></span></label>`).join('') || '<p class="muted">Everything given was already returned.</p>'}</div>
+      <div class="grid"><label>Date<input id="hrD" type="date" value="${todayISO()}"></label><label>Received by<input id="hrW" value="${esc(who())}"></label>
+      <label class="span2">Photo evidence of what came back<input id="hrPh" type="file" accept="image/*" capture="environment" multiple></label><label class="span2">Note<input id="hrN"></label></div>
+      <div class="row"><button class="btn primary" id="hrOk" type="button">Save return</button><button class="btn" id="hrNo" type="button">Cancel</button></div>`);
+    $('#hrNo').onclick = closeModal;
+    $('#hrOk').onclick = () => act(async () => {
+      const back = $$('[data-hrd]').filter(c => c.checked).map(c => c.dataset.hrd); if (!back.length && gv.length) throw new Error('Tick at least one returned document');
+      const files = [...($('#hrPh').files || [])], photos = asList(h.return_photos).slice();
+      if (files.length) toast('Uploading photos...');
+      for (const f of files) photos.push(await uploadPhoto(f, 'handover/'));
+      const returned = asList(h.docs_returned).concat(back), left = asList(h.docs_given).filter(d => !returned.includes(d)), day = $('#hrD').value || todayISO();
+      await api('PATCH', 'doc_handover?id=eq.' + h.id, { status: left.length ? 'Returned incomplete' : 'Returned', returned_date: day, docs_returned: returned, return_photos: photos, return_note: $('#hrN').value.trim(), received_by: $('#hrW').value.trim() });
+      if (back.length) await api('POST', 'doc_log', back.map(doc => ({ vehicle_id: h.trailer_id, doc, action: 'Returned', person: h.driver_name, log_date: day, expiry: '', note: 'Handover return', created_by: who() })));
+      closeModal(); await loadAll(true);
+    }, 'Return saved');
+  }
+  function printHandover(h) {
+    if (!h) return; const t = veh(h.trailer_id), ho = veh(h.horse_id), gv = asList(h.docs_given), ng = asList(h.docs_not_given), rt = asList(h.docs_returned);
+    const root = document.createElement('div'); root.id = 'dpPrint';
+    root.innerHTML = `<h1>Trailer document handover</h1><p class="dp-sub">${esc(fmtD(h.handover_date))}</p>
+      <table><tbody><tr><th>Trailer</th><td>${esc(t ? vlabel(t) : '')}</td><th>Paired with</th><td>${esc(ho ? vlabel(ho) : '-')}</td></tr><tr><th>Given to</th><td>${esc(h.driver_name)}</td><th>Given by</th><td>${esc(h.given_by || '')}</td></tr></tbody></table>
+      <h2>Documents</h2><table><thead><tr><th>Document</th><th>Given to driver</th><th>Returned</th></tr></thead><tbody>${gv.map(d => `<tr><td>${esc(d)}</td><td>YES</td><td>${rt.includes(d) ? 'YES ' + esc(fmtD(h.returned_date)) : (h.status === 'Out' ? '' : 'NOT RETURNED')}</td></tr>`).join('')}${ng.map(d => `<tr><td>${esc(d)}</td><td>NOT GIVEN</td><td>-</td></tr>`).join('')}</tbody></table>
+      ${h.note ? `<p>${esc(h.note)}</p>` : ''}
+      ${asList(h.photos).length ? `<h2>Photo evidence</h2><div>${asList(h.photos).map(u => `<img class="ph2" src="${esc(u)}" alt="">`).join('')}</div>` : ''}
+      <table class="dp-sign"><tbody><tr><td>Given by: ${esc(h.given_by || '')}<br><br>Signature: ______________________</td><td>Received by (driver): ${esc(h.driver_name)}<br><br>Signature: ______________________</td></tr></tbody></table>
+      <p class="dp-foot">Printed ${esc(new Date().toLocaleString('en-GB'))}</p>`;
+    return printRoot(root);
+  }
+
   function openPaper(ret) {
     const today = todayISO();
     openModal(`<h3>${ret ? 'Documents returned' : 'Record documents'}</h3><div class="grid">
@@ -680,6 +782,9 @@
     const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Document log');
     styleSheet(ws, 'Document log', 'Printed ' + new Date().toLocaleDateString('en-GB'), ['Date', 'Vehicle', 'Type', 'Document', 'Action', 'Person', 'New expiry', 'Note'], [12, 22, 14, 20, 12, 20, 12, 30]);
     addBody(ws, papers().map(r => { const v = veh(r.vehicle_id); return [r.log_date, vlabel(v), v ? kindOf(v) : '', r.doc, r.action, r.person, r.expiry, r.note]; }));
+    const wh = wb.addWorksheet('Trailer handovers');
+    styleSheet(wh, 'Trailer document handovers', 'Printed ' + new Date().toLocaleDateString('en-GB'), ['Date', 'Trailer', 'Horse', 'Given to', 'Documents given', 'NOT given', 'Status', 'Returned on', 'Still with driver', 'Given by', 'Received by', 'Photos'], [12, 18, 18, 18, 36, 28, 18, 12, 26, 16, 16, 8]);
+    addBody(wh, (P.hand || []).map(h => [h.handover_date, vlabel(veh(h.trailer_id)), h.horse_id ? vlabel(veh(h.horse_id)) : '', h.driver_name, asList(h.docs_given).join(', '), asList(h.docs_not_given).join(', '), h.status, h.returned_date || '', h.status === 'Returned' ? '' : stillOut(h).join(', '), h.given_by, h.received_by, asList(h.photos).length + asList(h.return_photos).length]));
     const wo = wb.addWorksheet('Out now');
     styleSheet(wo, 'Documents out now', 'Printed ' + new Date().toLocaleDateString('en-GB'), ['Vehicle', 'Document', 'With', 'Since'], [22, 20, 20, 12]);
     addBody(wo, outNow().map(r => [vlabel(veh(r.vehicle_id)), r.doc, r.person, r.log_date]));
@@ -982,7 +1087,7 @@
   }
 
   /* ---------- Documents: expiry list (data from the register) ---------- */
-  let dTab = 'Expiry';
+  let dTab = 'Handover', hvQ = '', hvAll = false;
   function paintExpiry() {
     const docs = expDocs().filter(d => d.left <= 60);
     return docs.length ? `<div class="dp-wrap"><table class="mini dp-tbl"><thead><tr><th>Vehicle</th><th>Document</th><th>Expires</th><th>Status</th><th></th></tr></thead><tbody>${docs.map(d => `<tr><td><b>${esc(vlabel(veh(d.asset_id)))}</b></td><td>${esc(d.document_type)}</td><td>${esc(fmtD(d.expiry_date))}</td><td>${d.left < 0 ? chip('Expired ' + (-d.left) + 'd', 'bad') : chip(d.left + ' days', d.left <= 30 ? 'warn' : 'info')}</td><td><button class="btn" data-dupd="${d.id}" type="button">Update</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nothing expired or expiring in 60 days.</p>';
@@ -1304,6 +1409,7 @@
     ['drivers', 'Driver shifts summary', 'Day shifts, night shifts, km and days off per driver'],
     ['absence', 'Off, sick and absent', 'Driver unavailability for a period'],
     ['checks', 'Daily checks log', 'Which vehicles were checked, and the failed items'],
+    ['hand', 'Trailer document handovers', 'Which documents were given, with which horse, to whom, and what was not given'],
     ['wash', 'Washing status', 'Wash schedule: last washed, next due, late'],
     ['wlog', 'Washing log (every wash)', 'Each day a vehicle was washed, for a period, with a count per vehicle'],
     ['bd', 'Breakdowns', 'Breakdowns for a period with action and status'],
@@ -1316,7 +1422,7 @@
     ['actions', 'Action items', 'Driver issues logged in the period: status, who, outcome'],
     ['hist', 'Vehicle history', 'Everything on one vehicle (choose the vehicle)']
   ];
-  const NEED = { fleet: '', health: '', faults: '', docs: 'days', docsout: 'range', plan: 'date', log: 'range', drivers: 'range', absence: 'range', checks: 'range', wash: '', wlog: 'range', bd: 'range', inc: 'range', hist: 'vid range' };
+  const NEED = { fleet: '', health: '', faults: '', docs: 'days', docsout: 'range', plan: 'date', log: 'range', drivers: 'range', absence: 'range', checks: 'range', wash: '', hand: 'range', wlog: 'range', bd: 'range', inc: 'range', hist: 'vid range' };
   function paintReports() {
     const el = $('#view-reports'); if (!el) return;
     const keep = document.activeElement && document.activeElement.id;
@@ -1365,6 +1471,7 @@
       return { title: 'Daily checks log', sub: rangeLbl(), sections: [{ cols: ['Date', 'Vehicle', 'Fails', 'Failed items', 'Checked by'], rows: ck.map(c => R([c.vehicle_id, fmtD(c.check_date), vlabel(veh(c.vehicle_id)), c.fails, Object.keys(c.results || {}).filter(k => c.results[k] === 'F').join(', '), c.checked_by])) }] };
     }
     if (id === 'wash') { const s = P.vehicles.map(v => ({ v, i: washInfo(v) })).filter(x => x.i).sort((a, b) => b.i.late - a.i.late); return { title: 'Washing status', sub: longDate(today), sections: [{ cols: ['Vehicle', 'Type', 'Schedule', 'Last washed', 'Next due', 'Status'], rows: s.map(x => R([x.v.id, vlabel(x.v), kindOf(x.v), washEvery(x.i.w) + (x.i.per ? ' (' + x.i.cnt + ' this week)' : ''), x.i.w.last_washed ? fmtD(x.i.w.last_washed) : 'never', fmtD(x.i.next), x.i.late > 0 ? x.i.late + ' days behind' : x.i.late === 0 ? 'Wash today' : (x.i.per && x.i.cnt >= x.i.per ? 'Done this week' : 'OK')])) }] }; }
+    if (id === 'hand') return { title: 'Trailer document handovers', sub: rangeLbl(), sections: [{ cols: ['Date', 'Trailer', 'Horse', 'Given to', 'Documents given', 'NOT given', 'Status', 'Still with driver'], rows: (P.hand || []).filter(h => inRange(h.handover_date)).map(h => R([h.trailer_id, fmtD(h.handover_date), vlabel(veh(h.trailer_id)), h.horse_id ? vlabel(veh(h.horse_id)) : '', h.driver_name, asList(h.docs_given).join(', '), asList(h.docs_not_given).join(', '), h.status, h.status === 'Returned' ? '' : stillOut(h).join(', ')])) }] };
     if (id === 'wlog') {
       const rs = (P.wlog || []).filter(x => inRange(x.wash_date)).sort((a, b) => b.wash_date.localeCompare(a.wash_date)), cnt = {};
       rs.forEach(x => { cnt[x.vehicle_id] = (cnt[x.vehicle_id] || 0) + 1; });
