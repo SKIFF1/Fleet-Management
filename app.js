@@ -126,7 +126,7 @@ function auditOf(a) {
 function auditCounts(list) { const c = { ok: 0, action: 0, unrecorded: 0, ghost: 0 }; list.forEach(a => c[auditOf(a).k]++); return c; }
 
 /* ---------- navigation ---------- */
-let current = 'register';
+let current = 'home';
 const canEdit = () => ['office', 'admin'].includes(roleOf());
 function applyRole() {
   const r = roleOf(), b = document.body;
@@ -1294,9 +1294,9 @@ $('#statusFile').addEventListener('change', async e => {
 });
 
 /* ---------- cloud sync (Supabase) ---------- */
-const DB_KEY = 'assetRegister.db', DEFAULT_DB = { url: 'https://eyktpsogyhptxzcizrwn.supabase.co', key: 'sb_publishable_K73DXgOo181KCCCOYhxuNQ_guSTtpuz', name: 'Main database' };
+const DB_KEY = 'assetRegister.db', DEFAULT_DB = { url: 'https://arhieqaltybkubwrajvl.supabase.co', key: 'sb_publishable_Z9qxaUR1Iad1yEsp2Q9D2A_cAvuKEX4', name: 'fleet-manager-pro' };
 let DB = DEFAULT_DB;
-try { const d = JSON.parse(localStorage.getItem(DB_KEY)); if (d && d.url && d.key) DB = d; } catch (e) { /* default */ }
+/* the database is fixed to fleet-manager-pro (a saved override from the old project is ignored) */
 let SB_URL = DB.url, SB_KEY = DB.key;
 const AUTH_KEY = 'assetRegister.auth';
 let auth = null;
@@ -1374,7 +1374,7 @@ async function syncNow(manual) {
 }
 
 const PIN_SUFFIX = 'Fleet#Pin26', PIN_DOMAIN = '@fleet.local';
-let emailMode = false, usersCache = null, usersMsg = '';
+let emailMode = true, usersCache = null, usersMsg = '';
 function roleOf() { try { return JSON.parse(atob(auth.access.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).app_metadata.role || ''; } catch (e) { return ''; } }
 async function doAuth(ids) {
   ids = ids || { u: '#sbUser', p: '#sbPin', err: null };
@@ -1399,7 +1399,7 @@ async function doAuth(ids) {
 /* ---------- app lock (locks when the phone locks) ---------- */
 const PINH_KEY = 'assetRegister.pinhash';
 let isReload = false; try { const nv = performance.getEntriesByType('navigation')[0]; isReload = !!nv && nv.type === 'reload'; } catch (e) { /* ignore */ }
-let locked = !!auth && !isReload, failCount = 0;
+let locked = false, failCount = 0; // no app lock: sign in once and stay signed in
 const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
 const unb64 = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
 async function hashSecret(secret, salt) {
@@ -1409,7 +1409,7 @@ async function hashSecret(secret, salt) {
 async function rememberSecret(secret) {
   try { const salt = crypto.getRandomValues(new Uint8Array(16)); localStorage.setItem(PINH_KEY, JSON.stringify({ uid: auth.uid, salt: b64(salt), hash: await hashSecret(secret, salt) })); } catch (e) { /* no crypto: lock falls back to re-login */ }
 }
-function lockApp() { if (auth && !locked) { locked = true; failCount = 0; closeModalSafe(); gate(); } }
+function lockApp() { /* disabled: the session stays signed in on this device */ }
 function closeModalSafe() { }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') lockApp(); });
 function signOutNow() { auth = null; saveAuth(); locked = false; try { localStorage.removeItem(PINH_KEY); } catch (e) { /* ignore */ } usersCache = null; liveTokens = null; if (window.AR && AR.onAuth) AR.onAuth(); gate(); renderSync(); }
@@ -1610,7 +1610,7 @@ window.AR = {
 S.assets.forEach(a => { const dm = a.dh && a.dh["Demande d'immatriculation"]; if (dm) { const r = a.dh['Registration (carte grise)'] || {}; a.dh['Registration (carte grise)'] = { o: !!(r.o || dm.o), c: !!(r.c || dm.c), v: !!(r.v || dm.v) }; delete a.dh["Demande d'immatriculation"]; } });
 S.assets.forEach(a => { const c = a.dh && a.dh['Controle Technique']; if (c && c.c && !a.inFolder) a.inFolder = true; });
 gate();
-go('register');
+go('home');
 scheduleSync();
 })();
 

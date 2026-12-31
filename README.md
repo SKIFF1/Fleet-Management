@@ -3,3 +3,27 @@
 Installable PWA for registering trucks, light vehicles and trailers, logging checklist faults and notes, tracking Control Technique expiry, and sending a report (PDF, WhatsApp, email, Excel, CSV).
 
 Static site. Deploy the repository root as-is (Cloudflare Pages or Workers static assets). Data is stored on the device; use Data, Save backup file to keep a copy.
+
+## Day plan and Faults (phase 2)
+
+The Plan, Faults and Papers screens use the **fleet-manager-pro** Supabase project (public schema: your `assets`, `drivers`, `faults`). `phase2_dayplan.sql` has already been applied there (additive only).
+
+- **Plan** tab: pick a day, add assignments (vehicle, trailer, day and night driver, trip description, km), mark drivers Off/Sick/Absent/Leave. Warns about absent or double-booked drivers and unfit vehicles. **Confirm** each trip (or Confirm all). **Driver log** lists confirmed trips per day (who drove, day and night) for any date range, to Excel with shifts per driver. **Washing**: set a wash interval per vehicle; due vehicles show on the Plan screen and in the WhatsApp text (reminders are in-app, not push notifications). Share via **WhatsApp** / **Copy text**, **Print or PDF**, or **Excel**.
+- **Faults** tab: daily check per vehicle (OK / F / NA), log and close faults. Major open fault = unfit; a check dated the day before or the same day = fit.
+- Vehicles are your register assets; drivers come from `drivers`. Add more with "Add vehicles or drivers" on the Plan tab. Mark trucks Horse or Rigid under "Truck types".
+
+**Open mode (no login):** the login screen is bypassed and the app uses the anon key. The OPEN ACCESS section at the end of `phase2_dayplan.sql` allows that; the last lines show how to switch it off. **Papers** tab: record who is given or returns Carte Rose, Controle Technique, Insurance etc. for any truck, light vehicle or trailer, and updates to them.
+
+**Screens:** Home (dashboard with reminders and module tiles), Dispatch (plan, confirm, driver log, reports), Health (daily checks, faults), Documents (expiry dates from the register, who holds documents), Maintenance (washing, breakdowns), Incidents (damage with photos, repaired or not). Register, Reports and Data are tiles on Home.
+
+**Report centre:** 14 reports (fleet register, health, faults, document expiry, custody, daily plan, driver log, driver shifts, absences, daily checks, washing, breakdowns, incidents, vehicle history). Each prints or exports to Excel, with asset photos when ticked. Take asset photos under Home, Fleet and photos.
+
+## Update: login, evidence, action items, safety
+
+- **Login is back.** Email + password (Supabase Auth). Sign in once per device; the session refreshes itself and stays signed in on phone, tablet and PC. No app lock.
+- **Action items**: log issues raised by drivers (Home, "+ Log driver issue"), then Start / Done (with outcome) / Reopen. Overdue items show on the dashboard.
+- **Safety equipment audit** per vehicle (extinguisher with expiry, triangles, first aid and so on) with a "Missing" flag and a dashboard reminder. Truck status (Operational, Grounded, Awaiting parts...) is set on the Fleet and photos screen.
+- **Not-seen flags**: assets with no sighting, trip, check or photo for N days (default 14). "Seen today" records a sighting.
+- **Evidence**: every save is written to an append-only `activity_log` with a server timestamp. Reports "Work summary (evidence)" and "Activity log (evidence)".
+- Report centre: 20 reports, each printable or exportable to Excel, with asset photos optional.
+- Database: `phase2_dayplan.sql` holds the migrations. At the moment anon access is open on the new tables; revoke it once login is confirmed (see the end of that file).

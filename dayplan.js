@@ -1,0 +1,1203 @@
+/* Day plan: who takes which vehicle (day and night shift), who is off or sick, trips, vehicle fitness,
+   daily vehicle checks and the fault log. Print or Excel per day.
+   Talks to the Supabase "fleet" schema (run phase2_dayplan.sql once). Needs an office account. */
+(function () {
+  'use strict';
+  const AR = window.AR;
+  const { esc, toast, todayISO, download } = AR;
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const CK = 'dayPlan.v1';
+
+  const CATS = ['Trip', 'Depot logistics', 'Other assignment', 'Workshop / check', 'Support'];
+  const CAT_CLS = { 'Trip': 'info', 'Depot logistics': 'ok', 'Other assignment': 'warn', 'Workshop / check': 'bad', 'Support': 'mute' };
+  const ABSENT = ['Off', 'Sick', 'Absent', 'Leave'];
+  const CHECK_ITEMS = ['Headlights', 'Indicators', 'Brake lights', 'Mirrors', 'Windscreen and glass', 'Wipers', 'Body and doors', 'Tyres', 'Wheel nuts', 'Horn', 'Seat belts', 'Fire extinguisher and triangle'];
+
+  let P = { vehicles: [], drivers: [], plan: [], abs: [], faults: [], checks: [], date: '', at: null };
+  try { P = Object.assign(P, JSON.parse(localStorage.getItem(CK)) || {}); } catch (e) { /* ignore */ }
+  let date = addDays(todayISO(), 1), fTab = 'Open', err = '', loading = false, again = false;
+
+  /* ---------- dates ---------- */
+  function iso2(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+  function addDays(iso, n) { const d = new Date(iso + 'T00:00:00'); d.setDate(d.getDate() + n); return iso2(d); }
+  const longDate = iso => iso ? new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : '';
+  const shortDate = iso => iso ? new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
+  const dayWord = iso => iso === todayISO() ? 'Today' : iso === addDays(todayISO(), 1) ? 'Tomorrow' : iso === addDays(todayISO(), -1) ? 'Yesterday' : '';
+
+  /* ---------- api ---------- */
+  const SBU = 'https://arhieqaltybkubwrajvl.supabase.co', SBK = 'sb_publishable_Z9qxaUR1Iad1yEsp2Q9D2A_cAvuKEX4';
+  const dOnly = t => t ? String(t).slice(0, 10) : null;
+  const fOut = r => ({ id: r.id, vehicle_id: r.asset_id, item: r.checklist_item || '', description: r.detail || '', severity: r.severity || 'Minor', reported_date: dOnly(r.reported_at), reported_by: r.reported_name || '', status: r.status, closed_date: dOnly(r.closed_at), closed_note: r.closed_note || '' });
+  const fIn = o => { const m = { vehicle_id: 'asset_id', item: 'checklist_item', description: 'detail', reported_by: 'reported_name', closed_note: 'closed_note', severity: 'severity', status: 'status' }, x = {}; Object.keys(o).forEach(k => { if (m[k]) x[m[k]] = o[k]; else if (k === 'reported_date') x.reported_at = o[k] ? o[k] + 'T12:00:00Z' : null; else if (k === 'closed_date') x.closed_at = o[k] ? o[k] + 'T12:00:00Z' : null; }); return x; };
+  const vOut = r => ({ id: r.id, reg: r.plate || r.gcf_no || r.internal_no || '', model: r.description || '', vehicle_type: r.category === 'Trailer' ? 'Trailer' : r.category === 'Light vehicle' ? 'Pickup / LDV' : 'Heavy duty', gcf_no: r.gcf_no || '', truck_kind: r.truck_kind || null, status: r.status, photo_url: r.photo_url || '' });
+  /* evidence trail: every change is written to the append-only activity_log with a server timestamp */
+  const ENT = { day_plan: 'Dispatch', day_absence: 'Absence', vehicle_checks: 'Daily check', faults: 'Fault', wash_plan: 'Washing', doc_log: 'Documents', breakdowns: 'Breakdown', incidents: 'Incident', action_items: 'Action item', safety_equipment: 'Safety equipment', assets: 'Asset', asset_documents: 'Document expiry', drivers: 'Driver', sightings: 'Seen' };
+  function logAct(method, path, body, tok) {
+    try {
+      const t = path.split('?')[0].split('/')[0]; if (!ENT[t]) return;
+      const rows = Array.isArray(body) ? body : body ? [body] : [{}]; const first = rows[0] || {};
+      const vid = first.vehicle_id || first.asset_id || (t === 'assets' && /id=eq\.([^&]+)/.test(path) ? RegExp.$1 : '');
+      const v = vid ? veh(vid) : null;
+      const slim = {}; Object.keys(first).forEach(k => { if (!['photos', 'results', 'created_at', 'created_by', 'photo_url'].includes(k) && first[k] !== '' && first[k] !== null) slim[k] = typeof first[k] === 'string' ? first[k].slice(0, 80) : first[k]; if (k === 'photo_url' || k === 'photos') slim.photo = 'yes'; });
+      const act = method === 'POST' ? 'Added' : method === 'PATCH' ? 'Changed' : 'Deleted';
+      fetch(SBU + '/rest/v1/activity_log', { method: 'POST', headers: { apikey: SBK, Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify({ actor: who() || 'unknown', action: act + (rows.length > 1 ? ' x' + rows.length : ''), entity: ENT[t], label: v ? vlabel(v) : '', detail: JSON.stringify(slim).slice(0, 400) }) }).catch(() => { /* logging never blocks work */ });
+    } catch (e) { /* ignore */ }
+  }
+  async function api(method, path, body, prefer) {
+    const isF = path.startsWith('vehicle_faults');
+    if (isF) { path = path.replace('vehicle_faults', 'faults').replace('vehicle_id=', 'asset_id=').replace('order=reported_date.desc,id.desc', 'order=reported_at.desc'); if (body && method !== 'GET') body = Array.isArray(body) ? body.map(fIn) : fIn(body); }
+    let tok = SBK;
+    if (AR.auth()) { try { await AR.ensureToken(); tok = AR.auth().access; } catch (e) { tok = SBK; } }
+    const h = { apikey: SBK, Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' };
+    if (method === 'POST' && !path.startsWith('rpc/')) h.Prefer = prefer || 'return=representation';
+    const r = await fetch(SBU + '/rest/v1/' + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      const m = j.message || ('Error ' + r.status);
+      if (/schema cache|does not exist|doc_log|breakdowns|incidents|truck_kind|day_plan|vehicle_faults|vehicle_checks|day_absence|wash_plan|doc_log/i.test(m)) throw new Error('Setup needed: in Supabase, SQL Editor, run phase2_dayplan.sql once, then reopen this tab.');
+      if (/schema must be one of|PGRST106|Invalid schema/i.test(m + (j.code || ''))) throw new Error('The fleet schema is not exposed. In Supabase: Project Settings, API, Exposed schemas, add "fleet", save.');
+      if (r.status === 401 || r.status === 403 || /permission denied|row-level|office/i.test(m)) throw new Error(/office/i.test(m) ? m : 'Access denied. Run the OPEN ACCESS section of phase2_dayplan.sql in Supabase.');
+      throw new Error(m);
+    }
+    if (r.status === 204) return null;
+    const txt = await r.text(); let out = txt ? JSON.parse(txt) : null;
+    if (isF && out) out = Array.isArray(out) ? out.map(fOut) : fOut(out);
+    if (method !== 'GET') logAct(method, path, body, tok);
+    return out;
+  }
+  const get = p => api('GET', p);
+  const canEdit = () => true; // open mode: no login. See phase2_dayplan.sql, section OPEN ACCESS.
+  const who = () => { const a = AR.auth(); return a && a.email ? a.email.replace(/@fleet\.local$/, '') : (localStorage.getItem('dp.name') || ''); };
+
+  async function loadAll(quiet) {
+    if (loading) { again = true; return; } loading = true; err = ''; paint();
+    try {
+      const today = todayISO(), lo = addDays(date < today ? date : today, -1), hi = date > today ? date : today;
+      const [vehicles, drivers, plan, abs, faults, checks, wash, papers, adocs, dtypes, bds, incs, tom, sights, lastChecks, lastPlan, siteV, acts, safety] = await Promise.all([
+        get('assets?select=id,category,gcf_no,internal_no,plate,description,truck_kind,status,photo_url&order=gcf_no').then(r => r.map(vOut)),
+        get('drivers?select=id,name,phone&active=eq.true&order=name'),
+        get('day_plan?select=*&order=id&plan_date=eq.' + date),
+        get('day_absence?select=*&plan_date=eq.' + date),
+        get('vehicle_faults?select=*&order=reported_date.desc,id.desc&limit=800'),
+        get('vehicle_checks?select=vehicle_id,check_date,fails,results&check_date=gte.' + lo + '&check_date=lte.' + hi),
+        get('wash_plan?select=*'),
+        get('doc_log?select=*&order=log_date.desc,id.desc&limit=1500'),
+        get('asset_documents?select=id,asset_id,document_type,expiry_date,certificate_no&expiry_date=not.is.null&limit=2000'),
+        get('document_types?select=name,has_expiry&order=sort_order').catch(() => []),
+        get('breakdowns?select=*&order=bd_date.desc,id.desc&limit=500'),
+        get('incidents?select=*&order=inc_date.desc,id.desc&limit=500'),
+        get('day_plan?select=id,status&plan_date=eq.' + addDays(today, 1)),
+        get('sightings?select=asset_id,seen_date,source&order=seen_date.desc&limit=5000'),
+        get('vehicle_checks?select=vehicle_id,check_date&order=check_date.desc&limit=4000'),
+        get('day_plan?select=vehicle_id,trailer_id,plan_date&status=eq.Confirmed&order=plan_date.desc&limit=4000'),
+        get('site_verifications?select=asset_id,date_sighted,sighted_on_site&sighted_on_site=eq.true&limit=3000').catch(() => []),
+        get('action_items?select=*&order=id.desc&limit=1500'),
+        get('safety_equipment?select=*&limit=6000')]);
+      P = { vehicles, drivers, plan, abs, faults, checks, wash, papers, adocs, dtypes, bds, incs, tom, sights, lastChecks, lastPlan, siteV, acts, safety, date, at: new Date().toISOString() };
+      try { localStorage.setItem(CK, JSON.stringify(P)); } catch (e) { /* quota */ }
+    } catch (e) { err = e.message || String(e); if (!quiet) toast(err.slice(0, 140)); }
+    loading = false; paint();
+    if (again) { again = false; loadAll(true); }
+  }
+  async function act(fn, okMsg) { try { await fn(); if (okMsg) toast(okMsg); } catch (e) { toast((e.message || String(e)).slice(0, 140)); } }
+
+  /* ---------- vehicles and fitness ---------- */
+  const norm = s => String(s || '').toUpperCase().replace(/[\s\/]/g, '');
+  const isTrailer = v => /trailer/i.test(v.vehicle_type || '');
+  const isLV = v => /pickup|ldv|light/i.test(v.vehicle_type || '');
+  const kindOf = v => isTrailer(v) ? 'Trailer' : isLV(v) ? 'Light vehicle' : (v.truck_kind || 'Truck');
+  const veh = id => P.vehicles.find(v => v.id === id);
+  const drv = id => P.drivers.find(d => d.id === id);
+  const vlabel = v => v ? ((v.gcf_no && norm(v.gcf_no) !== norm(v.reg) ? v.gcf_no + ' | ' : '') + v.reg) : '';
+  const chip = (txt, cls) => `<span class="pill ${cls}">${esc(txt)}</span>`;
+
+  function openFaults(vid) { return P.faults.filter(f => f.vehicle_id === vid && f.status === 'Open'); }
+  function fitness(v, d) {
+    const open = openFaults(v.id), major = open.filter(f => f.severity === 'Major');
+    if (major.length) return { k: 'bad', txt: 'Unfit: ' + (major[0].item || major[0].description || 'major fault') + (major.length > 1 ? ' +' + (major.length - 1) : '') };
+    const lo = addDays(d, -1);
+    const ck = P.checks.filter(c => c.vehicle_id === v.id && c.check_date >= lo && c.check_date <= d).sort((a, b) => a.check_date < b.check_date ? 1 : -1)[0];
+    if (open.length) return { k: 'warn', txt: `Fit, ${open.length} defect${open.length > 1 ? 's' : ''}` };
+    if (ck) return { k: 'ok', txt: 'Fit' };
+    return { k: 'mute', txt: 'Not checked' };
+  }
+  const fitChip = f => chip(f.txt, f.k);
+  const absMap = () => { const m = {}; P.abs.forEach(a => { m[a.driver_id] = a; }); return m; };
+
+  /* ---------- plan screen ---------- */
+  function plansSorted() {
+    return P.plan.slice().sort((a, b) => CATS.indexOf(a.category) - CATS.indexOf(b.category) || (vlabel(veh(a.vehicle_id)) || a.activity).localeCompare(vlabel(veh(b.vehicle_id)) || b.activity, undefined, { numeric: true }) || a.id - b.id);
+  }
+  function warnings() {
+    const w = [], am = absMap(), seen = {};
+    P.plan.forEach(a => {
+      const v = veh(a.vehicle_id), nm = v ? vlabel(v) : (a.activity || 'row');
+      [['driver_ds_id', 'day'], ['driver_ns_id', 'night']].forEach(([k, sh]) => {
+        const id = a[k]; if (!id) return;
+        const d = drv(id), ab = am[id];
+        if (ab) w.push(`${d ? d.name : 'Driver'} is ${ab.status.toLowerCase()} but is on ${nm} (${sh})`);
+        const key = id + sh; if (seen[key]) w.push(`${d ? d.name : 'Driver'} is on two vehicles for the ${sh} shift (${seen[key]} and ${nm})`); else seen[key] = nm;
+      });
+      if (v) { const f = fitness(v, date); if (f.k === 'bad' && a.category !== 'Workshop / check') w.push(`${nm} is unfit but is planned for ${a.category.toLowerCase()}`); }
+    });
+    return w;
+  }
+  function paint() {
+    paintHome(); paintPlan(); paintFaults(); paintPapers(); paintMaint(); paintInc(); paintFleet(); paintActions(); if (!($('#view-reports') || {}).hidden) paintReports();
+  }
+  function paintPlan() {
+    const el = $('#view-plan'); if (!el) return;
+    if (false) { el.innerHTML = '<div class="fc"><h4>Day plan</h4><p class="muted">Sign in to use the plan: Data tab, Cloud sync. Use an office account.</p></div>'; return; }
+    const stale = P.date !== date;
+    const rows = stale ? [] : plansSorted(), am = stale ? {} : absMap();
+    const unavail = stale ? 0 : P.abs.length;
+    const fits = rows.filter(a => a.vehicle_id && veh(a.vehicle_id));
+    const unfit = fits.filter(a => fitness(veh(a.vehicle_id), date).k === 'bad').length;
+    const unchecked = fits.filter(a => fitness(veh(a.vehicle_id), date).k === 'mute').length;
+    const w = stale ? [] : warnings();
+    const dw = dayWord(date);
+    el.innerHTML = `
+    <div class="dp-bar">
+      <button class="btn" id="dpPrev" type="button" aria-label="Previous day">&#9664;</button>
+      <input type="date" id="dpDate" value="${esc(date)}" aria-label="Plan date">
+      <button class="btn" id="dpNext" type="button" aria-label="Next day">&#9654;</button>
+      <button class="btn" id="dpToday" type="button">Today</button><button class="btn" id="dpTomorrow" type="button">Tomorrow</button>
+      <span class="dp-title"><b>${esc(longDate(date))}</b>${dw ? ' ' + chip(dw, 'info') : ''}</span>
+    </div>
+    ${err ? `<div class="fc warnbox"><b>${esc(err)}</b></div>` : ''}
+    <div class="tiles dash">
+      <div class="tile"><b>${rows.length}</b><span>Assignments</span></div>
+      <div class="tile ${unfit ? 'bad' : 'good'}"><b>${unfit}</b><span>Unfit vehicles planned</span></div>
+      <div class="tile ${unchecked ? 'warn' : 'good'}"><b>${unchecked}</b><span>Not checked</span></div>
+      <div class="tile ${unavail ? 'warn' : ''}"><b>${unavail}</b><span>Off, sick, absent</span></div>
+      <div class="tile ${w.length ? 'bad' : 'good'}"><b>${w.length}</b><span>Warnings</span></div>
+    </div>
+    ${washDue().length ? `<div class="fc warnbox">&#129532; Wash due: ${washDue().map(x => esc(vlabel(x.v)) + (x.late > 0 ? ' (' + x.late + 'd late)' : ' (today)')).join(', ')}</div>` : ''}
+    ${w.length ? `<div class="fc warnbox">${w.map(x => `<div>&#9888; ${esc(x)}</div>`).join('')}</div>` : ''}
+    <div class="row">
+      <button class="btn primary" id="dpAdd" type="button">Add assignment</button>
+      <button class="btn" id="dpCopy" type="button">Copy from ${esc(shortDate(addDays(date, -1)))}</button>
+      <button class="btn" id="dpPrintBtn" type="button">Print or PDF</button>
+      <button class="btn primary" id="dpWa" type="button">WhatsApp</button><button class="btn" id="dpCp" type="button">Copy text</button>
+      <button class="btn" id="dpXlsx" type="button">Excel</button>
+      <button class="btn primary" id="dpConfAll" type="button">Confirm all</button>
+      <button class="btn" id="dpLog" type="button">Driver log</button>
+      <button class="btn" id="dpWash" type="button">Washing</button>
+      <button class="btn" id="dpKinds" type="button">Truck types</button>
+      <button class="btn" id="dpSetup" type="button">Add vehicles or drivers</button>
+      ${loading ? '<span class="muted">Loading...</span>' : '<button class="link" id="dpReload" type="button">Refresh</button>'}
+    </div>
+    <h4>Vehicles and drivers</h4>
+    ${rows.length ? `<div class="dp-wrap"><table class="mini dp-tbl"><thead><tr><th>Vehicle</th><th>Trailer</th><th>Day shift</th><th>Night shift</th><th>What</th><th>Trip</th><th>Km</th><th>Fitness</th><th></th></tr></thead><tbody>
+      ${rows.map(a => rowHTML(a)).join('')}</tbody></table></div>` : `<p class="muted">${loading ? 'Loading...' : 'Nothing planned for this day yet. Add an assignment, or copy the previous day.'}${!loading && !P.vehicles.length && !err ? ' No vehicles are loaded yet: use Add vehicles or drivers.' : ''}</p>`}
+    <h4>People</h4>
+    <div class="muted">Everyone is available unless you mark them. Marked drivers cannot be missed when you assign vehicles.</div>
+    <div class="dp-wrap"><table class="mini dp-tbl"><thead><tr><th>Driver</th><th>Status</th><th>Assigned</th></tr></thead><tbody>
+      ${P.drivers.length ? P.drivers.map(d => peopleRow(d, am)).join('') : '<tr><td colspan="3" class="muted">No drivers yet. In the Timers tab, use Add drivers (list).</td></tr>'}</tbody></table></div>`;
+    wirePlan(el);
+  }
+  function rowHTML(a) {
+    const v = veh(a.vehicle_id), t = veh(a.trailer_id), ds = drv(a.driver_ds_id), ns = drv(a.driver_ns_id), am = absMap();
+    const bad = d => d && am[d.id] ? ` <span class="pill bad">${esc(am[d.id].status)}</span>` : '';
+    const route = [a.origin, a.destination].filter(Boolean).join(' \u2192 '), cargo = route;
+    return `<tr data-id="${a.id}">
+      <td><b>${esc(v ? vlabel(v) : (a.activity || 'No vehicle'))}</b>${v ? `<div class="muted">${esc(kindOf(v))}${v.model ? ' ' + esc(v.model) : ''}</div>` : ''}</td>
+      <td>${esc(t ? vlabel(t) : '')}</td>
+      <td>${esc(ds ? ds.name : '')}${bad(ds)}</td><td>${esc(ns ? ns.name : '')}${bad(ns)}</td>
+      <td>${chip(a.category, CAT_CLS[a.category] || 'mute')}<div>${esc(a.activity)}</div></td>
+      <td>${esc(cargo)}${a.request_ref ? `<div class="muted">Ref ${esc(a.request_ref)}${a.requested_by ? ' · ' + esc(a.requested_by) : ''}</div>` : ''}${a.notes ? `<div class="muted">${esc(a.notes)}</div>` : ''}</td>
+      <td>${a.km == null ? '' : esc(a.km)}</td>
+      <td>${v ? fitChip(fitness(v, date)) : ''}</td>
+      <td>${a.status === 'Confirmed' ? chip('Confirmed', 'ok') : `<button class="btn primary" data-conf="${a.id}" type="button">Confirm</button>`}<button class="btn" data-edit="${a.id}" type="button">Edit</button></td></tr>`;
+  }
+  function peopleRow(d, am) {
+    const ab = am[d.id], a = P.plan.filter(x => x.driver_ds_id === d.id || x.driver_ns_id === d.id);
+    const where = a.map(x => { const v = veh(x.vehicle_id); return (v ? vlabel(v) : x.activity || x.category) + (x.driver_ds_id === d.id ? ' (day)' : ' (night)'); }).join(', ');
+    return `<tr><td>${esc(d.name)}</td><td><select data-ab="${d.id}" aria-label="Status of ${esc(d.name)}"><option value="">Available</option>${ABSENT.map(s => `<option${ab && ab.status === s ? ' selected' : ''}>${s}</option>`).join('')}</select></td>
+      <td>${where ? esc(where) : (ab ? '' : '<span class="muted">Not assigned</span>')}</td></tr>`;
+  }
+  function wirePlan(el) {
+    const setDate = d => { if (!d) return; date = d; loadAll(true); paintPlan(); };
+    $('#dpDate').onchange = e => setDate(e.target.value);
+    $('#dpPrev').onclick = () => setDate(addDays(date, -1));
+    $('#dpNext').onclick = () => setDate(addDays(date, 1));
+    $('#dpToday').onclick = () => setDate(todayISO());
+    $('#dpTomorrow').onclick = () => setDate(addDays(todayISO(), 1));
+    const rl = $('#dpReload'); if (rl) rl.onclick = () => loadAll(false);
+    $('#dpAdd').onclick = () => openAssign(null);
+    $('#dpCopy').onclick = copyPrev;
+    $('#dpPrintBtn').onclick = printDay;
+    $('#dpXlsx').onclick = () => act(excelDay);
+    $('#dpWa').onclick = shareWa;
+    $('#dpConfAll').onclick = confirmAll;
+    $('#dpLog').onclick = openLog;
+    $('#dpWash').onclick = openWash;
+    $$('[data-conf]', el).forEach(b => b.onclick = () => confirmOne(+b.dataset.conf));
+    $('#dpCp').onclick = copyWa;
+    $('#dpKinds').onclick = openKinds;
+    $('#dpSetup').onclick = openSetup;
+    $$('[data-edit]', el).forEach(b => b.onclick = () => openAssign(+b.dataset.edit));
+    $$('[data-ab]', el).forEach(s => s.onchange = () => {
+      if (!canEdit()) { s.value = ''; return toast('Your role cannot edit the plan.'); }
+      const id = s.dataset.ab, st = s.value;
+      act(async () => {
+        if (!st) { await api('DELETE', `day_absence?plan_date=eq.${date}&driver_id=eq.${id}`); P.abs = P.abs.filter(a => a.driver_id !== id); }
+        else { const r = await api('POST', 'day_absence?on_conflict=plan_date,driver_id', { plan_date: date, driver_id: id, status: st }, 'resolution=merge-duplicates,return=representation'); P.abs = P.abs.filter(a => a.driver_id !== id).concat(r || []); }
+        paintPlan();
+      });
+    });
+  }
+
+  /* ---------- add or edit an assignment ---------- */
+  const opt = (val, txt, sel) => `<option value="${esc(val)}"${String(sel) === String(val) ? ' selected' : ''}>${esc(txt)}</option>`;
+  function openModal(html) { const m = $('#modal'); m.innerHTML = '<div class="box">' + html + '</div>'; m.hidden = false; m.onclick = e => { if (e.target === m) closeModal(); }; }
+  function closeModal() { const m = $('#modal'); m.hidden = true; m.innerHTML = ''; m.onclick = null; }
+  function vehOptions(sel, kinds, withNone) {
+    const groups = {};
+    P.vehicles.filter(v => kinds.includes(kindOf(v))).forEach(v => { (groups[kindOf(v)] = groups[kindOf(v)] || []).push(v); });
+    const order = ['Horse', 'Rigid', 'Truck', 'Light vehicle', 'Trailer'];
+    return (withNone ? '<option value="">None</option>' : '<option value="">Choose a vehicle</option>') + order.filter(k => groups[k]).map(k =>
+      `<optgroup label="${esc(k)}">${groups[k].map(v => opt(v.id, vlabel(v) + (v.model ? ' ' + v.model : '') + ' - ' + fitness(v, date).txt, sel)).join('')}</optgroup>`).join('');
+  }
+  function openAssign(id) {
+    if (!canEdit()) return toast('Your role cannot edit the plan.');
+    if (P.date !== date) return toast('Still loading, try again in a moment.');
+    const a = id ? P.plan.find(x => x.id === id) : { category: 'Trip' };
+    if (!a) return;
+    const am = absMap();
+    const drvOpts = sel => '<option value="">None</option>' + P.drivers.map(d => opt(d.id, d.name + (am[d.id] ? ' (' + am[d.id].status + ')' : ''), sel)).join('');
+    openModal(`<h3>${id ? 'Edit assignment' : 'Add assignment'}</h3><div class="muted">${esc(longDate(date))}</div>
+      <div class="grid">
+        <label>Type of work<select id="aCat">${CATS.map(c => opt(c, c, a.category)).join('')}</select></label>
+        <label class="span2">Vehicle (truck or light vehicle)<select id="aVeh">${vehOptions(a.vehicle_id, ['Horse', 'Rigid', 'Truck', 'Light vehicle'])}</select></label>
+        <div class="span2" id="aFit"></div>
+        <label class="span2">Trailer<select id="aTr">${vehOptions(a.trailer_id, ['Trailer'], true)}</select></label>
+        <label>Day shift driver<select id="aDs">${drvOpts(a.driver_ds_id)}</select></label>
+        <label>Night shift driver<select id="aNs">${drvOpts(a.driver_ns_id)}</select></label>
+        <label class="span2">What it is doing<input id="aAct" list="aActList" value="${esc(a.activity || '')}" placeholder="Maize trip, Planting, Bunker to silo, Workshop"><datalist id="aActList">${[...new Set(P.plan.map(x => x.activity).filter(Boolean))].map(x => `<option value="${esc(x)}">`).join('')}</datalist></label>
+        <label>From<input id="aFrom" value="${esc(a.origin || '')}"></label>
+        <label>To<input id="aTo" value="${esc(a.destination || '')}"></label>
+        <label>Km (trip distance)<input id="aKm" type="number" inputmode="decimal" min="0" step="any" value="${a.km == null ? '' : esc(a.km)}"></label>
+        <label>Request ref<input id="aRef" value="${esc(a.request_ref || '')}"></label>
+        <label>Requested by (department)<input id="aBy" value="${esc(a.requested_by || '')}"></label>
+        <label class="span2">Trip details / notes<input id="aNotes" value="${esc(a.notes || '')}"></label>
+      </div>
+      <div class="row"><button class="btn primary" id="aOk" type="button">Save</button><button class="btn" id="aNo" type="button">Cancel</button>${id ? '<button class="btn danger" id="aDel" type="button">Delete</button>' : ''}<button class="btn" id="aChk" type="button">Check this vehicle</button></div>`);
+    const fitUpd = () => {
+      const v = veh($('#aVeh').value); $('#aFit').innerHTML = v ? 'Fitness: ' + fitChip(fitness(v, date)) + (openFaults(v.id).length ? ' ' + openFaults(v.id).map(f => `<span class="muted">${esc(f.item || f.description)}</span>`).join(', ') : '') : '';
+    };
+    $('#aVeh').onchange = fitUpd; fitUpd();
+    $('#aNo').onclick = closeModal;
+    $('#aChk').onclick = () => { const v = $('#aVeh').value; if (!v) return toast('Choose a vehicle first'); closeModal(); openCheck(v); };
+    if (id) $('#aDel').onclick = () => { if (!confirm('Delete this assignment?')) return; act(async () => { await api('DELETE', 'day_plan?id=eq.' + id); closeModal(); await loadAll(true); }, 'Deleted'); };
+    $('#aOk').onclick = () => {
+      const num = s => $(s).value || null, cat = $('#aCat').value;
+      const body = { plan_date: date, category: cat, vehicle_id: num('#aVeh'), trailer_id: num('#aTr'), driver_ds_id: num('#aDs'), driver_ns_id: num('#aNs'), activity: $('#aAct').value.trim(), origin: $('#aFrom').value.trim(), destination: $('#aTo').value.trim(), km: $('#aKm').value === '' ? null : +$('#aKm').value, request_ref: $('#aRef').value.trim(), requested_by: $('#aBy').value.trim(), notes: $('#aNotes').value.trim() };
+      if (!body.vehicle_id && !body.activity) return toast('Choose a vehicle, or say what it is (for example Service truck).');
+      act(async () => {
+        if (id) await api('PATCH', 'day_plan?id=eq.' + id, body);
+        else await api('POST', 'day_plan', Object.assign(body, { created_by: who(), created_at: new Date().toISOString() }));
+        closeModal(); await loadAll(true);
+      }, 'Saved');
+    };
+  }
+  function copyPrev() {
+    if (!canEdit()) return toast('Your role cannot edit the plan.');
+    const prev = addDays(date, -1);
+    act(async () => {
+      const rows = await get('day_plan?select=*&order=id&plan_date=eq.' + prev);
+      if (!rows.length) return toast('Nothing planned on ' + shortDate(prev));
+      if (P.plan.length && !confirm(`${shortDate(date)} already has ${P.plan.length} assignment${P.plan.length > 1 ? 's' : ''}. Add ${rows.length} more from ${shortDate(prev)}?`)) return;
+      const keep = ['category', 'vehicle_id', 'trailer_id', 'driver_ds_id', 'driver_ns_id', 'activity', 'origin', 'destination', 'km', 'notes'];
+      const body = rows.map(r => { const o = { plan_date: date, created_by: who(), created_at: new Date().toISOString() }; keep.forEach(k => { o[k] = r[k]; }); return o; });
+      await api('POST', 'day_plan', body); await loadAll(true); toast(`${rows.length} copied. Check drivers.`);
+    });
+  }
+
+  /* ---------- vehicles and drivers setup ---------- */
+  function openSetup() {
+    openModal(`<h3>Add vehicles or drivers</h3>
+      <p class="muted">${P.vehicles.length} vehicles (your register) and ${P.drivers.length} drivers loaded.</p>
+      <div class="grid"><label>Type<select id="nvT"><option>Horse</option><option>Rigid</option><option>Light vehicle</option><option>Trailer</option></select></label>
+      <label>GCF no<input id="nvG"></label><label>Plate<input id="nvR"></label><label>Model<input id="nvM"></label></div>
+      <div class="row"><button class="btn primary" id="nvOk" type="button">Add vehicle</button></div>
+      <label class="span2">Drivers, one name per line<textarea id="ndL" rows="4" style="width:100%"></textarea></label>
+      <div class="row"><button class="btn primary" id="ndOk" type="button">Add drivers</button><button class="btn" id="sNo" type="button">Close</button></div>`);
+    $('#sNo').onclick = closeModal;
+    $('#nvOk').onclick = () => act(async () => {
+      const t = $('#nvT').value, g = $('#nvG').value.trim(), r = $('#nvR').value.trim(); if (!g && !r) throw new Error('Enter a GCF number or plate');
+      await api('POST', 'assets', { category: t === 'Trailer' ? 'Trailer' : t === 'Light vehicle' ? 'Light vehicle' : 'Truck', gcf_no: g, plate: r, description: $('#nvM').value.trim(), truck_kind: t === 'Horse' || t === 'Rigid' ? t : null });
+      await loadAll(true); openSetup();
+    }, 'Vehicle added');
+    $('#ndOk').onclick = () => act(async () => {
+      const names = $('#ndL').value.split('\n').map(x => x.trim()).filter(Boolean).filter(n => !P.drivers.some(d => d.name.toLowerCase() === n.toLowerCase())); if (!names.length) throw new Error('No new names');
+      await api('POST', 'drivers', names.map(name => ({ name }))); await loadAll(true); openSetup();
+    }, 'Drivers added');
+  }
+
+  /* ---------- truck types ---------- */
+  function openKinds() {
+    if (!canEdit()) return toast('Your role cannot change truck types.');
+    const trucks = P.vehicles.filter(v => !isTrailer(v) && !isLV(v));
+    openModal(`<h3>Truck types</h3><div class="muted">Mark each truck as a horse (pulls a trailer) or a rigid.</div>
+      ${trucks.length ? `<table class="mini">${trucks.map(v => `<tr><td><b>${esc(vlabel(v))}</b> ${esc(v.model || '')}</td><td><select data-tk="${v.id}"><option value="">Not set</option>${['Horse', 'Rigid'].map(k => `<option${v.truck_kind === k ? ' selected' : ''}>${k}</option>`).join('')}</select></td></tr>`).join('')}</table>` : '<p class="muted">No trucks in the fleet yet. Use Add vehicles or drivers first.</p>'}
+      <div class="row"><button class="btn" id="kClose" type="button">Close</button></div>`);
+    $('#kClose').onclick = closeModal;
+    $$('[data-tk]').forEach(s => s.onchange = () => act(async () => {
+      const id = s.dataset.tk, k = s.value || null;
+      await api('PATCH', 'assets?id=eq.' + id, { truck_kind: k }); const v = veh(id); if (v) v.truck_kind = k; paint();
+    }, 'Saved'));
+  }
+
+  /* ---------- daily check ---------- */
+  function openCheck(vid) {
+    if (!canEdit()) return toast('Your role cannot record checks.');
+    const dflt = todayISO();
+    openModal(`<h3>Daily vehicle check</h3>
+      <div class="grid"><label class="span2">Vehicle<select id="cVeh">${vehOptions(vid, ['Horse', 'Rigid', 'Truck', 'Light vehicle', 'Trailer'])}</select></label>
+      <label>Date<input id="cDate" type="date" value="${dflt}"></label></div>
+      <div id="cList"></div>
+      <div class="row"><button class="btn primary" id="cOk" type="button">Save check</button><button class="btn" id="cAll" type="button">All OK</button><button class="btn" id="cNo" type="button">Cancel</button></div>`);
+    let state = {}, notes = {};
+    const draw = () => {
+      const v = veh($('#cVeh').value), open = v ? openFaults(v.id) : [];
+      state = {}; notes = {};
+      CHECK_ITEMS.forEach(i => { state[i] = open.some(f => f.item === i) ? 'F' : 'OK'; });
+      $('#cList').innerHTML = v ? `<table class="mini">${CHECK_ITEMS.map(i => `<tr><td>${esc(i)}</td><td class="seg" data-i="${esc(i)}">${['OK', 'F', 'NA'].map(s => `<button type="button" class="chip${state[i] === s ? ' on' : ''}" data-s="${s}">${s}</button>`).join('')}</td><td><input class="cnote" data-n="${esc(i)}" placeholder="What is wrong" ${state[i] === 'F' ? '' : 'hidden'}></td></tr>`).join('')}</table>` : '<p class="muted">Choose a vehicle.</p>';
+      $$('#cList .seg').forEach(td => $$('button', td).forEach(b => b.onclick = () => {
+        const i = td.dataset.i; state[i] = b.dataset.s;
+        $$('button', td).forEach(x => x.classList.toggle('on', x === b));
+        const n = $(`.cnote[data-n="${CSS.escape(i)}"]`); if (n) n.hidden = state[i] !== 'F';
+      }));
+    };
+    $('#cVeh').onchange = draw; draw();
+    $('#cNo').onclick = closeModal;
+    $('#cAll').onclick = () => { CHECK_ITEMS.forEach(i => { state[i] = 'OK'; }); $$('#cList .seg').forEach(td => $$('button', td).forEach(x => x.classList.toggle('on', x.dataset.s === 'OK'))); $$('.cnote').forEach(n => { n.hidden = true; }); };
+    $('#cOk').onclick = () => {
+      const id = $('#cVeh').value, d = $('#cDate').value; if (!id || !d) return toast('Choose a vehicle and a date');
+      CHECK_ITEMS.forEach(i => { const n = $(`.cnote[data-n="${CSS.escape(i)}"]`); notes[i] = n ? n.value.trim() : ''; });
+      const fails = CHECK_ITEMS.filter(i => state[i] === 'F');
+      act(async () => {
+        await api('POST', 'vehicle_checks?on_conflict=vehicle_id,check_date', { vehicle_id: id, check_date: d, results: state, fails: fails.length, checked_by: who() }, 'resolution=merge-duplicates,return=representation');
+        const open = openFaults(id);
+        for (const i of fails) if (!open.some(f => f.item === i)) await api('POST', 'vehicle_faults', { vehicle_id: id, item: i, description: notes[i], severity: 'Minor', reported_date: d, reported_by: who() });
+        for (const f of open) if (CHECK_ITEMS.includes(f.item) && state[f.item] === 'OK') await api('PATCH', 'vehicle_faults?id=eq.' + f.id, { status: 'Closed', closed_date: d, closed_note: 'Rechecked OK' });
+        closeModal(); await loadAll(true);
+      }, fails.length ? `Saved. ${fails.length} fault${fails.length > 1 ? 's' : ''} logged.` : 'Saved. Vehicle is fit.');
+    };
+  }
+  AR.openCheck = openCheck;
+
+  /* ---------- fault log ---------- */
+  function paintFaults() {
+    const el = $('#view-faults'); if (!el) return;
+    if (false) { el.innerHTML = '<div class="fc"><h4>Faults</h4><p class="muted">Sign in to use the fault log: Data tab, Cloud sync. Use an office account.</p></div>'; return; }
+    const today = todayISO(), open = P.faults.filter(f => f.status === 'Open'), closed = P.faults.filter(f => f.status === 'Closed').slice(0, 60);
+    const doneToday = new Set(P.checks.filter(c => c.check_date === today).map(c => c.vehicle_id));
+    const notChecked = P.vehicles.filter(v => !doneToday.has(v.id));
+    const major = open.filter(f => f.severity === 'Major').length;
+    const list = fTab === 'Open' ? open : fTab === 'Closed' ? closed : [];
+    const byVeh = {}; list.forEach(f => { (byVeh[f.vehicle_id] = byVeh[f.vehicle_id] || []).push(f); });
+    el.innerHTML = `
+    ${err ? `<div class="fc warnbox"><b>${esc(err)}</b></div>` : ''}
+    <div class="tiles dash">
+      <div class="tile ${open.length ? 'warn' : 'good'}"><b>${open.length}</b><span>Open faults</span></div>
+      <div class="tile ${major ? 'bad' : 'good'}"><b>${major}</b><span>Unfit (major)</span></div>
+      <div class="tile ${notChecked.length ? 'warn' : 'good'}"><b>${notChecked.length}</b><span>Not checked today</span></div>
+    </div>
+    <div class="row"><button class="btn primary" id="fAdd" type="button">Log a fault</button><button class="btn" id="fCheck" type="button">Daily check</button>
+      <button class="btn" id="fXlsx" type="button">Faults to Excel</button>${loading ? '<span class="muted">Loading...</span>' : '<button class="link" id="fReload" type="button">Refresh</button>'}</div>
+    <div class="chips">${['Open', 'Closed', 'Not checked today'].map(t => `<button type="button" class="chip${fTab === t ? ' on' : ''}" data-ft="${t}">${t}${t === 'Open' ? ' (' + open.length + ')' : t === 'Not checked today' ? ' (' + notChecked.length + ')' : ''}</button>`).join('')}</div>
+    ${fTab === 'Not checked today' ? (notChecked.length ? notChecked.map(v => `<div class="fc"><b>${esc(vlabel(v))}</b> <span class="muted">${esc(kindOf(v))}${v.model ? ' ' + esc(v.model) : ''}</span> <button class="btn" data-chk="${v.id}" type="button">Check</button></div>`).join('') : '<p class="muted">Every vehicle has a check recorded today.</p>')
+      : Object.keys(byVeh).length ? Object.keys(byVeh).map(vid => { const v = veh(vid); return `<div class="fc ${byVeh[vid].some(f => f.severity === 'Major' && f.status === 'Open') ? 'warnbox' : ''}"><h4>${esc(v ? vlabel(v) : 'Vehicle ' + vid)} <span class="muted">${esc(v ? kindOf(v) : '')}</span></h4>
+        ${byVeh[vid].map(f => `<div class="dp-fault"><div><b>${esc(f.item || 'Fault')}</b> ${chip(f.severity, f.severity === 'Major' ? 'bad' : 'warn')}<div>${esc(f.description)}</div><div class="muted">Reported ${esc(shortDate(f.reported_date))}${f.reported_by ? ' by ' + esc(f.reported_by) : ''}${f.status === 'Closed' ? ` · closed ${esc(shortDate(f.closed_date))}${f.closed_note ? ': ' + esc(f.closed_note) : ''}` : ''}</div></div>
+        <div class="row">${f.status === 'Open' ? `<button class="btn" data-sev="${f.id}" type="button">${f.severity === 'Major' ? 'Make minor' : 'Make major'}</button><button class="btn primary" data-close="${f.id}" type="button">Close</button>` : `<button class="btn" data-reopen="${f.id}" type="button">Reopen</button>`}<button class="btn danger" data-fdel="${f.id}" type="button">Delete</button></div></div>`).join('')}</div>`; }).join('')
+      : `<p class="muted">${loading ? 'Loading...' : fTab === 'Open' ? 'No open faults.' : 'No closed faults yet.'}</p>`}`;
+    $('#fAdd').onclick = () => openFault();
+    $('#fCheck').onclick = () => openCheck(null);
+    $('#fXlsx').onclick = () => act(excelFaults);
+    const rl = $('#fReload'); if (rl) rl.onclick = () => loadAll(false);
+    $$('[data-ft]', el).forEach(b => b.onclick = () => { fTab = b.dataset.ft; paintFaults(); });
+    $$('[data-chk]', el).forEach(b => b.onclick = () => openCheck(b.dataset.chk));
+    const guard = fn => id => { if (!canEdit()) return toast('Your role cannot edit faults.'); act(async () => { await fn(id); await loadAll(true); }); };
+    const upd = (id, body) => api('PATCH', 'vehicle_faults?id=eq.' + id, body);
+    $$('[data-sev]', el).forEach(b => b.onclick = () => guard(id => { const f = P.faults.find(x => x.id === id); return upd(id, { severity: f.severity === 'Major' ? 'Minor' : 'Major' }); })(b.dataset.sev));
+    $$('[data-close]', el).forEach(b => b.onclick = () => { if (!canEdit()) return toast('Your role cannot edit faults.'); const note = prompt('How was it fixed? (optional)', '') ; if (note === null) return; act(async () => { await upd(b.dataset.close, { status: 'Closed', closed_date: todayISO(), closed_note: note.trim() }); await loadAll(true); }, 'Fault closed'); });
+    $$('[data-reopen]', el).forEach(b => b.onclick = () => guard(id => upd(id, { status: 'Open', closed_date: null, closed_note: '' }))(b.dataset.reopen));
+    $$('[data-fdel]', el).forEach(b => b.onclick = () => { if (!confirm('Delete this fault?')) return; guard(id => api('DELETE', 'vehicle_faults?id=eq.' + id))(b.dataset.fdel); });
+  }
+  function openFault() {
+    if (!canEdit()) return toast('Your role cannot log faults.');
+    openModal(`<h3>Log a fault</h3><div class="grid">
+      <label class="span2">Vehicle<select id="lVeh">${vehOptions('', ['Horse', 'Rigid', 'Truck', 'Light vehicle', 'Trailer'])}</select></label>
+      <label>Part or item<input id="lItem" list="lItems" placeholder="Brake lights, Tyres, Engine"><datalist id="lItems">${CHECK_ITEMS.map(i => `<option value="${esc(i)}">`).join('')}</datalist></label>
+      <label>Severity<select id="lSev"><option>Minor</option><option>Major</option></select></label>
+      <label class="span2">What is wrong<input id="lDesc" placeholder="Describe the problem"></label>
+      <label>Date<input id="lDate" type="date" value="${todayISO()}"></label></div>
+      <div class="muted">Major means the vehicle must not go out until it is fixed.</div>
+      <div class="row"><button class="btn primary" id="lOk" type="button">Save fault</button><button class="btn" id="lNo" type="button">Cancel</button></div>`);
+    $('#lNo').onclick = closeModal;
+    $('#lOk').onclick = () => {
+      const vid = $('#lVeh').value, item = $('#lItem').value.trim(), desc = $('#lDesc').value.trim();
+      if (!vid) return toast('Choose a vehicle'); if (!item && !desc) return toast('Say what is wrong');
+      act(async () => { await api('POST', 'vehicle_faults', { vehicle_id: vid, item, description: desc, severity: $('#lSev').value, reported_date: $('#lDate').value || todayISO(), reported_by: who() }); closeModal(); await loadAll(true); }, 'Fault logged');
+    };
+  }
+
+  /* ---------- print and Excel ---------- */
+  function dayRows() {
+    const am = absMap();
+    const rows = plansSorted().map(a => {
+      const v = veh(a.vehicle_id), t = veh(a.trailer_id), ds = drv(a.driver_ds_id), ns = drv(a.driver_ns_id);
+      return { vehicle: v ? vlabel(v) : (a.activity || ''), kind: v ? kindOf(v) : '', model: v ? v.model || '' : '', trailer: t ? vlabel(t) : '', ds: ds ? ds.name : '', ns: ns ? ns.name : '', cat: a.category, act: a.activity || '', from: a.origin || '', to: a.destination || '', km: a.km == null ? '' : a.km, status: a.status || 'Planned', fit: v ? fitness(v, date).txt : '', ref: a.request_ref || '', by: a.requested_by || '', notes: a.notes || '' };
+    });
+    const people = P.drivers.map(d => {
+      const ab = am[d.id], ass = P.plan.filter(x => x.driver_ds_id === d.id || x.driver_ns_id === d.id).map(x => { const v = veh(x.vehicle_id); return (v ? vlabel(v) : x.activity || x.category) + (x.driver_ds_id === d.id ? ' (day)' : ' (night)'); }).join(', ');
+      return { name: d.name, status: ab ? ab.status : 'Available', assigned: ass };
+    });
+    return { rows, people, faults: P.faults.filter(f => f.status === 'Open') };
+  }
+  /* ---------- confirm trips ---------- */
+  function confirmOne(id) {
+    if (!canEdit()) return toast('Your role cannot edit the plan.');
+    act(async () => { await api('PATCH', 'day_plan?id=eq.' + id, { status: 'Confirmed' }); await loadAll(true); }, 'Confirmed');
+  }
+  function confirmAll() {
+    if (!canEdit()) return toast('Your role cannot edit the plan.');
+    const todo = P.plan.filter(a => a.status !== 'Confirmed');
+    if (!todo.length) return toast('Nothing to confirm.');
+    act(async () => { await api('PATCH', 'day_plan?plan_date=eq.' + date + '&status=neq.Confirmed', { status: 'Confirmed' }); await loadAll(true); }, todo.length + ' confirmed');
+  }
+
+  /* ---------- driver log (confirmed days, continuous) ---------- */
+  let LOG = { from: '', to: '', all: false, rows: [] };
+  async function logLoad() {
+    const f = $('#lgFrom').value, t = $('#lgTo').value; if (!f || !t) return;
+    LOG.from = f; LOG.to = t; LOG.all = $('#lgAll').checked;
+    const rows = await get('day_plan?select=*&order=plan_date,id&plan_date=gte.' + f + '&plan_date=lte.' + t + (LOG.all ? '' : '&status=eq.Confirmed'));
+    LOG.rows = rows; paintLog();
+  }
+  function logRows() {
+    return LOG.rows.map(a => { const v = veh(a.vehicle_id), t = veh(a.trailer_id), ds = drv(a.driver_ds_id), ns = drv(a.driver_ns_id);
+      return { date: a.plan_date, vehicle: v ? vlabel(v) : (a.activity || ''), trailer: t ? vlabel(t) : '', ds: ds ? ds.name : '', ns: ns ? ns.name : '', trip: [a.activity, [a.origin, a.destination].filter(Boolean).join(' \u2192 ')].filter(Boolean).join(': '), km: a.km == null ? '' : a.km, status: a.status || 'Planned' }; });
+  }
+  function paintLog() {
+    const r = logRows(), el = $('#lgOut'); if (!el) return;
+    const km = r.reduce((s, x) => s + (+x.km || 0), 0);
+    el.innerHTML = r.length ? `<div class="muted">${r.length} entries${km ? ', ' + km + ' km' : ''}</div><div class="dp-wrap"><table class="mini"><thead><tr><th>Date</th><th>Vehicle</th><th>Day</th><th>Night</th><th>Trip</th><th>Km</th>${LOG.all ? '<th></th>' : ''}</tr></thead><tbody>${r.map(x => `<tr><td>${esc(shortDate(x.date))}</td><td>${esc(x.vehicle)}${x.trailer ? '<div class="muted">+ ' + esc(x.trailer) + '</div>' : ''}</td><td>${esc(x.ds)}</td><td>${esc(x.ns)}</td><td>${esc(x.trip)}</td><td>${esc(x.km)}</td>${LOG.all ? `<td>${x.status === 'Confirmed' ? '&#9989;' : ''}</td>` : ''}</tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nothing confirmed in this period.</p>';
+  }
+  function openLog() {
+    const today = todayISO();
+    openModal(`<h3>Driver log</h3><div class="muted">Who drove which vehicle, day and night, from confirmed plans.</div>
+      <div class="grid"><label>From<input id="lgFrom" type="date" value="${addDays(today, -6)}"></label><label>To<input id="lgTo" type="date" value="${today}"></label>
+      <label class="span2"><span><input id="lgAll" type="checkbox"> Include trips not yet confirmed</span></label></div>
+      <div class="row"><button class="btn primary" id="lgGo" type="button">Show</button><button class="btn" id="lgX" type="button">Excel</button><button class="btn" id="lgNo" type="button">Close</button></div><div id="lgOut"></div>`);
+    $('#lgNo').onclick = closeModal;
+    $('#lgGo').onclick = () => act(logLoad);
+    $('#lgX').onclick = () => act(async () => { await logLoad(); await excelLog(); });
+    act(logLoad);
+  }
+  async function excelLog() {
+    await loadScript('exceljs.min.js');
+    const rows = logRows(), wb = new ExcelJS.Workbook(), sub = shortDate(LOG.from) + ' to ' + shortDate(LOG.to);
+    const ws = wb.addWorksheet('Driver log');
+    styleSheet(ws, 'Driver log', sub, ['Date', 'Vehicle', 'Trailer', 'Day driver', 'Night driver', 'Trip', 'Km', 'Status'], [12, 20, 14, 18, 18, 40, 9, 12]);
+    addBody(ws, rows.map(r => [r.date, r.vehicle, r.trailer, r.ds, r.ns, r.trip, r.km, r.status]));
+    const cnt = {}; rows.forEach(r => { if (r.ds) (cnt[r.ds] = cnt[r.ds] || { d: 0, n: 0 }).d++; if (r.ns) (cnt[r.ns] = cnt[r.ns] || { d: 0, n: 0 }).n++; });
+    const wp = wb.addWorksheet('Per driver');
+    styleSheet(wp, 'Shifts per driver', sub, ['Driver', 'Day shifts', 'Night shifts', 'Total'], [24, 12, 12, 10]);
+    addBody(wp, Object.keys(cnt).sort().map(k => [k, cnt[k].d, cnt[k].n, cnt[k].d + cnt[k].n]));
+    const buf = await wb.xlsx.writeBuffer();
+    download(`Driver log ${LOG.from} to ${LOG.to}.xlsx`, new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  }
+
+  /* ---------- documents custody log (Papers tab) ---------- */
+  const DOCS = ['Carte Rose', 'Controle Technique', 'Insurance', 'Licence / Permit', 'Other'];
+  let pQ = '';
+  const papers = () => P.papers || [];
+  function outNow() {
+    const last = {}; papers().slice().reverse().forEach(r => { last[r.vehicle_id + '|' + r.doc] = r; });
+    return Object.values(last).filter(r => r.action === 'Given out');
+  }
+  function paintPapers() {
+    const el = $('#view-papers'); if (!el) return;
+    const out = outNow(), q = pQ.toLowerCase();
+    const hist = papers().filter(r => { const v = veh(r.vehicle_id); return !q || (vlabel(v) + ' ' + r.doc + ' ' + r.person + ' ' + r.action).toLowerCase().includes(q); }).slice(0, 150);
+    el.innerHTML = `${err ? `<div class="fc warnbox"><b>${esc(err)}</b></div>` : ''}
+    <div class="row"><button class="btn primary" id="pAdd" type="button">Record documents</button><button class="btn" id="pX" type="button">Excel</button>${loading ? '<span class="muted">Loading...</span>' : '<button class="link" id="pRe" type="button">Refresh</button>'}</div>
+    <div class="chips">${['Expiry', 'Custody'].map(t => `<button type="button" class="chip${dTab === t ? ' on' : ''}" data-dt="${t}">${t === 'Expiry' ? 'Expiry dates' : 'Who has the documents'}</button>`).join('')}</div>
+    ${dTab === 'Expiry' ? `<div class="fc"><h4>Expired and expiring (60 days)</h4>${paintExpiry()}</div>` : ''}
+    ${dTab === 'Custody' ? `<div class="fc"><h4>Documents out now (${out.length})</h4>${out.length ? `<div class="dp-wrap"><table class="mini dp-tbl"><thead><tr><th>Vehicle</th><th>Type</th><th>Document</th><th>With</th><th>Since</th><th></th></tr></thead><tbody>${out.map(r => { const v = veh(r.vehicle_id); return `<tr><td><b>${esc(vlabel(v))}</b></td><td>${esc(v ? kindOf(v) : '')}</td><td>${esc(r.doc)}</td><td>${esc(r.person)}</td><td>${esc(shortDate(r.log_date))}</td><td><button class="btn" data-pret="${r.id}" type="button">Returned</button></td></tr>`; }).join('')}</tbody></table></div>` : '<p class="muted">No documents are out.</p>'}</div>
+    <div class="fc"><h4>History</h4><input id="pQ" type="search" placeholder="Search vehicle, document or person" value="${esc(pQ)}" style="width:100%">
+    ${hist.length ? `<div class="dp-wrap"><table class="mini dp-tbl"><thead><tr><th>Date</th><th>Vehicle</th><th>Document</th><th>Action</th><th>Person</th><th>New expiry</th><th>Note</th></tr></thead><tbody>${hist.map(r => { const v = veh(r.vehicle_id); return `<tr><td>${esc(shortDate(r.log_date))}</td><td>${esc(vlabel(v))}</td><td>${esc(r.doc)}</td><td>${esc(r.action)}</td><td>${esc(r.person)}</td><td>${esc(r.expiry)}</td><td>${esc(r.note)}</td></tr>`; }).join('')}</tbody></table></div>` : '<p class="muted">Nothing recorded yet.</p>'}</div>` : ''}`;
+    $('#pAdd').onclick = () => openPaper(null);
+    $('#pX').onclick = () => act(excelPapers);
+    const re = $('#pRe'); if (re) re.onclick = () => loadAll(false);
+    $$('[data-dt]', el).forEach(b => b.onclick = () => { dTab = b.dataset.dt; paintPapers(); });
+    $$('[data-dupd]', el).forEach(b => b.onclick = () => openDocUpdate(b.dataset.dupd));
+    const pq = $('#pQ'); if (pq) pq.oninput = e => { pQ = e.target.value; const p = e.target.selectionStart; paintPapers(); const n = $('#pQ'); n.focus(); n.setSelectionRange(p, p); };
+    $$('[data-pret]', el).forEach(b => b.onclick = () => { const r = papers().find(x => x.id === +b.dataset.pret); if (r) openPaper(r); });
+  }
+  function openPaper(ret) {
+    const today = todayISO();
+    openModal(`<h3>${ret ? 'Documents returned' : 'Record documents'}</h3><div class="grid">
+      <label class="span2">Vehicle (truck, light vehicle or trailer)<select id="pVeh">${vehOptions(ret ? ret.vehicle_id : '', ['Horse', 'Rigid', 'Truck', 'Light vehicle', 'Trailer'])}</select></label>
+      <label>What happened<select id="pAct">${['Given out', 'Returned', 'Updated'].map(a => `<option${(ret ? 'Returned' : 'Given out') === a ? ' selected' : ''}>${a}</option>`).join('')}</select></label>
+      <label>Date<input id="pDate" type="date" value="${today}"></label>
+      <label class="span2">Person (who received or brought them)<input id="pPer" list="pPers" value="${esc(ret ? ret.person : '')}"><datalist id="pPers">${P.drivers.map(d => `<option value="${esc(d.name)}">`).join('')}</datalist></label>
+      <div class="span2">${docNames().map(d => `<label class="chk"><input type="checkbox" data-pd="${esc(d)}"${ret && ret.doc === d ? ' checked' : ''}> ${esc(d)}</label>`).join(' ')}</div>
+      <label>New expiry (if updated)<input id="pExp" type="date"></label>
+      <label>Note<input id="pNote"></label></div>
+      <div class="row"><button class="btn primary" id="pOk" type="button">Save</button><button class="btn" id="pNo" type="button">Cancel</button></div>`);
+    $('#pNo').onclick = closeModal;
+    $('#pOk').onclick = () => act(async () => {
+      const vid = $('#pVeh').value, docs = $$('[data-pd]').filter(b => b.checked).map(b => b.dataset.pd);
+      if (!vid) throw new Error('Choose a vehicle'); if (!docs.length) throw new Error('Tick at least one document');
+      const action = $('#pAct').value, person = $('#pPer').value.trim(); if (!person && action !== 'Updated') throw new Error('Enter the person');
+      if (person) { try { localStorage.setItem('dp.name', localStorage.getItem('dp.name') || ''); } catch (e) { /* ignore */ } }
+      await api('POST', 'doc_log', docs.map(doc => ({ vehicle_id: vid, doc, action, person, log_date: $('#pDate').value || todayISO(), expiry: $('#pExp').value || '', note: $('#pNote').value.trim(), created_by: who() })));
+      closeModal(); await loadAll(true);
+    }, 'Saved');
+  }
+  async function excelPapers() {
+    await loadScript('exceljs.min.js');
+    const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Document log');
+    styleSheet(ws, 'Document log', 'Printed ' + new Date().toLocaleDateString('en-GB'), ['Date', 'Vehicle', 'Type', 'Document', 'Action', 'Person', 'New expiry', 'Note'], [12, 22, 14, 20, 12, 20, 12, 30]);
+    addBody(ws, papers().map(r => { const v = veh(r.vehicle_id); return [r.log_date, vlabel(v), v ? kindOf(v) : '', r.doc, r.action, r.person, r.expiry, r.note]; }));
+    const wo = wb.addWorksheet('Out now');
+    styleSheet(wo, 'Documents out now', 'Printed ' + new Date().toLocaleDateString('en-GB'), ['Vehicle', 'Document', 'With', 'Since'], [22, 20, 20, 12]);
+    addBody(wo, outNow().map(r => [vlabel(veh(r.vehicle_id)), r.doc, r.person, r.log_date]));
+    const buf = await wb.xlsx.writeBuffer();
+    download('Document log ' + todayISO() + '.xlsx', new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  }
+
+  /* ---------- washing schedule and reminders ---------- */
+  function washInfo(v) {
+    const w = (P.wash || []).find(x => x.vehicle_id === v.id); if (!w) return null;
+    const next = w.last_washed ? addDays(w.last_washed, w.every_days) : todayISO();
+    const late = Math.round((new Date(todayISO() + 'T00:00:00') - new Date(next + 'T00:00:00')) / 864e5);
+    return { w, next, late };
+  }
+  function washDue() {
+    return P.vehicles.map(v => ({ v, i: washInfo(v) })).filter(x => x.i && x.i.late >= 0).map(x => ({ v: x.v, late: x.i.late, w: x.i.w })).sort((a, b) => b.late - a.late);
+  }
+  function openWash() {
+    const vs = P.vehicles.filter(v => !isTrailer(v) || washInfo(v));
+    openModal(`<h3>Washing schedule</h3><div class="muted">Set how often each vehicle is washed. Due vehicles show on the Plan screen and in the WhatsApp text.</div>
+      <div class="dp-wrap"><table class="mini"><thead><tr><th>Vehicle</th><th>Every (days)</th><th>Last washed</th><th>Next</th><th></th></tr></thead><tbody>
+      ${vs.map(v => { const i = washInfo(v); return `<tr><td>${esc(vlabel(v))}</td><td><input type="number" min="1" style="width:4.5em" data-wd="${v.id}" value="${i ? i.w.every_days : ''}" placeholder="off"></td><td>${i && i.w.last_washed ? esc(shortDate(i.w.last_washed)) : ''}</td><td>${i ? (i.late >= 0 ? chip(i.late ? i.late + 'd late' : 'Due today', 'bad') : esc(shortDate(i.next))) : ''}</td><td>${i ? `<button class="btn" data-wdone="${v.id}" type="button">Washed today</button>` : ''}</td></tr>`; }).join('')}
+      </tbody></table></div><div class="row"><button class="btn" id="wNo" type="button">Close</button></div>`);
+    $('#wNo').onclick = closeModal;
+    const rerender = async () => { await loadAll(true); openWash(); };
+    $$('[data-wd]').forEach(i => i.onchange = () => act(async () => {
+      if (!canEdit()) throw new Error('Your role cannot edit the washing schedule.');
+      const id = i.dataset.wd, n = +i.value;
+      if (!n) await api('DELETE', 'wash_plan?vehicle_id=eq.' + id);
+      else await api('POST', 'wash_plan?on_conflict=vehicle_id', { vehicle_id: id, every_days: n }, 'resolution=merge-duplicates,return=representation');
+      await rerender();
+    }));
+    $$('[data-wdone]').forEach(b => b.onclick = () => act(async () => {
+      if (!canEdit()) throw new Error('Your role cannot edit the washing schedule.');
+      await api('PATCH', 'wash_plan?vehicle_id=eq.' + b.dataset.wdone, { last_washed: todayISO() }); await rerender();
+    }, 'Marked washed'));
+  }
+
+  function waText() {
+    const { rows, people } = dayRows();
+    const L = ['*DAILY PLAN: ' + longDate(date) + '*', ''];
+    if (!rows.length) L.push('Nothing planned.');
+    rows.forEach((r, i) => {
+      const route = [r.from, r.to].filter(Boolean).join(' \u2192 ');
+      L.push('*' + (i + 1) + '. ' + r.vehicle + '*' + (r.status === 'Confirmed' ? ' \u2705' : '') + (r.kind ? ' (' + r.kind + ')' : '') + (r.trailer ? ' + ' + r.trailer : ''));
+      L.push('Day: ' + (r.ds || '-') + ' | Night: ' + (r.ns || '-'));
+      const what = [r.act, route, r.km !== '' ? r.km + ' km' : '', r.notes].filter(Boolean).join(', ');
+      if (what) L.push(what);
+      if (/^Unfit/.test(r.fit)) L.push('\u26A0 ' + r.fit);
+      else if (r.fit && r.fit !== 'Fit') L.push(r.fit);
+      L.push('');
+    });
+    const away = people.filter(p => p.status !== 'Available'), free = people.filter(p => p.status === 'Available' && !p.assigned);
+    if (away.length) { L.push('*Not working*'); away.forEach(p => L.push(p.name + ': ' + p.status)); L.push(''); }
+    if (free.length) L.push('*Available, no truck:* ' + free.map(p => p.name).join(', '));
+    const wd = washDue(); if (wd.length) { L.push(''); L.push('*Wash due:* ' + wd.map(x => x.v.gcf_no || x.v.reg).join(', ')); }
+    return L.join('\n').trim();
+  }
+  function shareWa() {
+    if (P.date !== date) return toast('Still loading, try again in a moment.');
+    window.open('https://wa.me/?text=' + encodeURIComponent(waText()), '_blank');
+  }
+  function copyWa() {
+    if (P.date !== date) return toast('Still loading, try again in a moment.');
+    const t = waText();
+    (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Copied. Paste into WhatsApp.'), () => { openModal('<h3>Copy this text</h3><textarea id="waT" rows="12" style="width:100%"></textarea><div class="row"><button class="btn" id="waX" type="button">Close</button></div>'); $('#waT').value = t; $('#waT').select(); $('#waX').onclick = closeModal; });
+  }
+  function printDay() {
+    if (P.date !== date) return toast('Still loading, try again in a moment.');
+    const { rows, people, faults } = dayRows();
+    const away = people.filter(p => p.status !== 'Available'), free = people.filter(p => p.status === 'Available' && !p.assigned);
+    const root = document.createElement('div'); root.id = 'dpPrint';
+    root.innerHTML = `<h1>Daily plan: ${esc(longDate(date))}</h1>
+      <h2>Vehicles and drivers</h2>
+      <table><thead><tr><th>Vehicle</th><th>Trailer</th><th>Day shift</th><th>Night shift</th><th>Work</th><th>Trip</th><th>Km</th><th>Fitness</th></tr></thead><tbody>
+      ${rows.length ? rows.map(r => `<tr><td><b>${esc(r.vehicle)}</b><br>${esc(r.kind)}${r.model ? ' ' + esc(r.model) : ''}</td><td>${esc(r.trailer)}</td><td>${esc(r.ds)}</td><td>${esc(r.ns)}</td><td>${esc(r.cat)}<br>${esc(r.act)}</td><td>${esc([r.from, r.to].filter(Boolean).join(' \u2192 '))}${r.ref ? '<br>Ref ' + esc(r.ref) + (r.by ? ' (' + esc(r.by) + ')' : '') : ''}${r.notes ? '<br>' + esc(r.notes) : ''}</td><td>${esc(r.km)}</td><td>${esc(r.fit)}</td></tr>`).join('') : '<tr><td colspan="8">Nothing planned.</td></tr>'}</tbody></table>
+      <h2>People not working</h2>
+      <table><thead><tr><th>Driver</th><th>Status</th></tr></thead><tbody>${away.length ? away.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.status)}</td></tr>`).join('') : '<tr><td colspan="2">Everyone available.</td></tr>'}</tbody></table>
+      ${free.length ? `<p><b>Available, not assigned:</b> ${esc(free.map(p => p.name).join(', '))}</p>` : ''}
+      ${faults.length ? `<h2>Open faults</h2><table><thead><tr><th>Vehicle</th><th>Item</th><th>Severity</th><th>Problem</th><th>Reported</th></tr></thead><tbody>${faults.map(f => `<tr><td>${esc(vlabel(veh(f.vehicle_id)))}</td><td>${esc(f.item)}</td><td>${esc(f.severity)}</td><td>${esc(f.description)}</td><td>${esc(shortDate(f.reported_date))}</td></tr>`).join('')}</tbody></table>` : ''}
+      <p class="dp-foot">Printed ${esc(new Date().toLocaleString('en-GB'))}</p>`;
+    document.body.appendChild(root); document.body.classList.add('dp-printing');
+    const done = () => { document.body.classList.remove('dp-printing'); root.remove(); window.removeEventListener('afterprint', done); };
+    window.addEventListener('afterprint', done); setTimeout(() => window.print(), 50); setTimeout(done, 60000);
+  }
+  function loadScript(src) {
+    return new Promise((res, rej) => { if ([...document.scripts].some(s => s.src.endsWith(src))) return res(); const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Could not load ' + src)); document.head.appendChild(s); });
+  }
+  const NAVY = 'FF14213D', GOLD = 'FFE9C46A', PALE = 'FFF2F4F8';
+  function styleSheet(ws, title, sub, headers, widths) {
+    ws.addRow([title]); ws.mergeCells(1, 1, 1, headers.length); ws.getCell('A1').font = { bold: true, size: 15, color: { argb: NAVY } };
+    ws.addRow([sub]); ws.mergeCells(2, 1, 2, headers.length); ws.getCell('A2').font = { italic: true, color: { argb: 'FF666666' } };
+    ws.addRow([]);
+    const h = ws.addRow(headers);
+    h.eachCell(c => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: NAVY } }; c.alignment = { vertical: 'middle', wrapText: true }; });
+    widths.forEach((w, i) => { ws.getColumn(i + 1).width = w; });
+    ws.views = [{ state: 'frozen', ySplit: 4 }];
+    ws.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 };
+  }
+  function addBody(ws, rows) {
+    rows.forEach((r, i) => { const row = ws.addRow(r); row.eachCell(c => { c.alignment = { vertical: 'top', wrapText: true }; c.border = { bottom: { style: 'thin', color: { argb: 'FFD9DDE6' } } }; if (i % 2) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: PALE } }; }); });
+  }
+  async function excelDay() {
+    if (P.date !== date) return toast('Still loading, try again in a moment.');
+    await loadScript('exceljs.min.js');
+    const { rows, people, faults } = dayRows(), wb = new ExcelJS.Workbook(), sub = longDate(date);
+    const ws = wb.addWorksheet('Day plan');
+    styleSheet(ws, 'Daily plan', sub, ['Vehicle', 'Type', 'Model', 'Trailer', 'Day shift', 'Night shift', 'Work', 'What', 'From', 'To', 'Km', 'Fitness', 'Request ref', 'Requested by', 'Notes'], [16, 13, 20, 14, 18, 18, 16, 22, 14, 14, 9, 20, 12, 16, 28]);
+    addBody(ws, rows.map(r => [r.vehicle, r.kind, r.model, r.trailer, r.ds, r.ns, r.cat, r.act, r.from, r.to, r.km, r.fit, r.ref, r.by, r.notes]));
+    ws.eachRow((row, n) => { if (n > 4) { const c = row.getCell(13); if (/^Unfit/.test(c.value || '')) c.font = { bold: true, color: { argb: 'FFC0392B' } }; else if (c.value === 'Fit') c.font = { color: { argb: 'FF2E7D32' } }; } });
+    const wp = wb.addWorksheet('People');
+    styleSheet(wp, 'People', sub, ['Driver', 'Status', 'Assigned'], [24, 14, 60]);
+    addBody(wp, people.sort((a, b) => (a.status === 'Available') - (b.status === 'Available') || a.name.localeCompare(b.name)).map(p => [p.name, p.status, p.assigned]));
+    const wf = wb.addWorksheet('Open faults');
+    styleSheet(wf, 'Open faults', sub, ['Vehicle', 'Type', 'Item', 'Severity', 'Problem', 'Reported', 'By'], [16, 14, 22, 10, 44, 12, 14]);
+    addBody(wf, faults.map(f => { const v = veh(f.vehicle_id); return [vlabel(v), v ? kindOf(v) : '', f.item, f.severity, f.description, f.reported_date, f.reported_by]; }));
+    const buf = await wb.xlsx.writeBuffer();
+    download(`Day plan ${date}.xlsx`, new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  }
+  async function excelFaults() {
+    await loadScript('exceljs.min.js');
+    const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Faults');
+    styleSheet(ws, 'Vehicle faults', 'Printed ' + new Date().toLocaleDateString('en-GB'), ['Vehicle', 'Type', 'Item', 'Severity', 'Problem', 'Reported', 'By', 'Status', 'Closed', 'Closing note'], [16, 14, 22, 10, 44, 12, 14, 9, 12, 30]);
+    addBody(ws, P.faults.slice().sort((a, b) => (a.status === 'Open' ? 0 : 1) - (b.status === 'Open' ? 0 : 1)).map(f => { const v = veh(f.vehicle_id); return [vlabel(v), v ? kindOf(v) : '', f.item, f.severity, f.description, f.reported_date, f.reported_by, f.status, f.closed_date || '', f.closed_note]; }));
+    const buf = await wb.xlsx.writeBuffer();
+    download(`Vehicle faults ${todayISO()}.xlsx`, new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  }
+
+  /* ---------- shared bits for the modules ---------- */
+  const dIn = iso => iso ? Math.round((new Date(iso + 'T00:00:00') - new Date(todayISO() + 'T00:00:00')) / 864e5) : null;
+  const fmtD = iso => iso ? new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  const docNames = () => (P.dtypes && P.dtypes.length ? P.dtypes.map(d => d.name) : DOCS);
+  const expDocs = () => (P.adocs || []).filter(d => d.expiry_date && veh(d.asset_id)).map(d => Object.assign({ left: dIn(d.expiry_date) }, d)).sort((a, b) => a.left - b.left);
+  const goto = v => AR.go(v);
+
+  /* ---------- assets not seen for a long time ---------- */
+  const seenDays = () => +localStorage.getItem('dp.seenDays') || 14;
+  let SM = { at: null, m: {} };
+  function seenMap() {
+    if (SM.at === P.at && SM.k === (P.vehicles.length + ':' + (P.sights || []).length)) return SM.m;
+    const m = {}, today = todayISO(), up = (id, d, src) => { if (!id || !d || d > today) return; if (!m[id] || d > m[id].date) m[id] = { date: d, src }; };
+    (P.sights || []).forEach(x => up(x.asset_id, x.seen_date, x.source || 'Seen'));
+    (P.lastChecks || []).forEach(x => up(x.vehicle_id, x.check_date, 'Daily check'));
+    (P.lastPlan || []).forEach(x => { up(x.vehicle_id, x.plan_date, 'Trip'); up(x.trailer_id, x.plan_date, 'Trip'); });
+    (P.siteV || []).forEach(x => up(x.asset_id, x.date_sighted, 'Site check'));
+    (P.bds || []).forEach(x => up(x.vehicle_id, x.bd_date, 'Breakdown'));
+    (P.incs || []).forEach(x => up(x.vehicle_id, x.inc_date, 'Incident'));
+    SM = { at: P.at, k: P.vehicles.length + ':' + (P.sights || []).length, m }; return m;
+  }
+  const lastSeen = v => seenMap()[v.id] || null;
+  function unseenList(days) { return P.vehicles.map(v => ({ v, s: lastSeen(v) })).filter(x => !x.s || dIn(x.s.date) <= -days).sort((a, b) => (a.s ? a.s.date : '') < (b.s ? b.s.date : '') ? -1 : 1); }
+  const seenTxt = s => s ? (dIn(s.date) === 0 ? 'today' : -dIn(s.date) + ' days ago') + ' (' + s.src + ')' : 'never recorded';
+
+  /* ---------- HOME dashboard ---------- */
+  function paintHome() {
+    const el = $('#view-home'); if (!el) return;
+    const today = todayISO(), docs = expDocs(), expired = docs.filter(d => d.left < 0), soon = docs.filter(d => d.left >= 0 && d.left <= 30);
+    const vs = P.vehicles, doneToday = new Set(P.checks.filter(c => c.check_date === today).map(c => c.vehicle_id));
+    const unfit = vs.filter(v => openFaults(v.id).some(f => f.severity === 'Major')), defects = vs.filter(v => openFaults(v.id).length && !unfit.includes(v));
+    const notChecked = vs.filter(v => !isTrailer(v) && !doneToday.has(v.id));
+    const tom = P.tom || [], tomOpen = tom.filter(x => x.status !== 'Confirmed').length;
+    const wd = washDue(), bd = (P.bds || []).filter(b => b.status !== 'Fixed'), inc = (P.incs || []).filter(i => i.repair_status !== 'Repaired');
+    const out = outNow().filter(r => dIn(r.log_date) <= -3);
+    const R = [];
+    if (expired.length) R.push(['bad', 'Documents expired', expired.length + ' expired: ' + expired.slice(0, 4).map(d => vlabel(veh(d.asset_id)) + ' ' + d.document_type).join(', ') + (expired.length > 4 ? ' ...' : ''), 'papers']);
+    if (soon.length) R.push(['warn', 'Documents expiring in 30 days', soon.length + ': ' + soon.slice(0, 4).map(d => vlabel(veh(d.asset_id)) + ' ' + d.document_type + ' (' + d.left + 'd)').join(', ') + (soon.length > 4 ? ' ...' : ''), 'papers']);
+    if (unfit.length) R.push(['bad', 'Unfit vehicles', unfit.map(v => vlabel(v)).join(', '), 'faults']);
+    if (!tom.length) R.push(['warn', 'Tomorrow is not planned', 'No assignments for ' + shortDate(addDays(today, 1)), 'plan']);
+    else if (tomOpen) R.push(['warn', 'Tomorrow not confirmed', tomOpen + ' of ' + tom.length + ' trips still Planned', 'plan']);
+    if (wd.length) R.push(['warn', 'Washing due', wd.slice(0, 6).map(x => vlabel(x.v) + (x.late > 0 ? ' (' + x.late + 'd)' : '')).join(', ') + (wd.length > 6 ? ' ...' : ''), 'maint']);
+    if (bd.length) R.push(['bad', 'Open breakdowns', bd.map(b => vlabel(veh(b.vehicle_id))).join(', '), 'maint']);
+    if (out.length) R.push(['warn', 'Documents out 3+ days', out.map(r => vlabel(veh(r.vehicle_id)) + ' ' + r.doc + ' with ' + r.person).join('; '), 'papers']);
+    if (inc.length) R.push(['warn', 'Damage not repaired', inc.length + ' incident' + (inc.length > 1 ? 's' : ''), 'incidents']);
+    const ai = (P.acts || []).filter(a => a.status !== 'Done'), aiLate = ai.filter(a => a.due_date && a.due_date < today), aiHigh = ai.filter(a => a.priority === 'High');
+    if (ai.length) R.unshift([aiLate.length || aiHigh.length ? 'bad' : 'warn', 'Open action items', ai.length + ' open' + (aiLate.length ? ', ' + aiLate.length + ' overdue' : '') + (aiHigh.length ? ', ' + aiHigh.length + ' high priority' : '') + ': ' + ai.slice(0, 3).map(a => (a.driver_name ? a.driver_name + ': ' : '') + a.issue.slice(0, 40)).join('; '), 'actions']);
+    const unfitS = vs.filter(v => ['Grounded', 'Awaiting parts', 'In workshop'].includes(v.status)), sMiss = vs.map(v => ({ v, s: safeState(v) })).filter(x => x.s.miss.length || x.s.exp.some(t => /expired/.test(t))), sNone = vs.filter(v => !safeState(v).audited);
+    if (unfitS.length) R.push(['warn', 'Vehicles out of service', unfitS.map(v => vlabel(v) + ' (' + v.status + ')').join(', '), 'fleet']);
+    if (sMiss.length) R.push(['bad', 'Safety equipment missing or expired', sMiss.slice(0, 4).map(x => vlabel(x.v) + ': ' + x.s.miss.concat(x.s.exp.filter(t => /expired/.test(t))).join(', ')).join('; ') + (sMiss.length > 4 ? ' ...' : ''), 'fleet']);
+    if (sNone.length && vs.length) R.push(['mute', 'Safety equipment not audited', sNone.length + ' of ' + vs.length + ' vehicles', 'fleet']);
+    const uns = unseenList(seenDays()); if (uns.length && vs.length) R.push(['warn', 'Not seen for ' + seenDays() + '+ days', uns.length + ' assets: ' + uns.slice(0, 5).map(x => vlabel(x.v) + ' (' + (x.s ? -dIn(x.s.date) + 'd' : 'never') + ')').join(', ') + (uns.length > 5 ? ' ...' : ''), 'fleet:Not seen']);
+    if (notChecked.length && vs.length) R.push(['mute', 'Not checked today', notChecked.length + ' vehicles', 'faults']);
+    const tile = (go, title, stat, cls) => `<button class="dp-mod ${cls || ''}" data-mod="${go}" type="button"><b>${esc(title)}</b><span>${esc(stat)}</span></button>`;
+    const fit = vs.length - unfit.length - defects.length;
+    el.innerHTML = `${err ? `<div class="fc warnbox"><b>${esc(err)}</b></div>` : ''}
+    <div class="row"><button class="btn primary" id="hIssue" type="button">+ Log driver issue</button></div>
+    <div class="dp-bar"><span class="dp-title"><b>Fleet control</b> <span class="muted">${esc(longDate(today))}</span></span>${loading ? '<span class="muted">Loading...</span>' : '<button class="link" id="hRe" type="button">Refresh</button>'}</div>
+    <div class="tiles dash">
+      <div class="tile"><b>${vs.length}</b><span>Vehicles</span></div>
+      <div class="tile ${unfit.length ? 'bad' : 'good'}"><b>${unfit.length}</b><span>Unfit</span></div>
+      <div class="tile ${defects.length ? 'warn' : 'good'}"><b>${defects.length}</b><span>With defects</span></div>
+      <div class="tile ${expired.length ? 'bad' : 'good'}"><b>${expired.length}</b><span>Documents expired</span></div>
+      <div class="tile ${wd.length ? 'warn' : 'good'}"><b>${wd.length}</b><span>Wash due</span></div>
+      <div class="tile ${unseenList(seenDays()).length ? 'warn' : 'good'}"><b>${unseenList(seenDays()).length}</b><span>Not seen ${seenDays()}d+</span></div>
+    </div>
+    <div class="fc"><h4>Reminders</h4>${R.length ? R.map(r => `<button class="dp-rem ${r[0]}" data-mod="${r[3]}" type="button"><b>${esc(r[1])}</b><span>${esc(r[2])}</span></button>`).join('') : '<p class="muted">All clear.</p>'}</div>
+    <div class="dp-mods">
+      ${tile('plan', 'Dispatch', tom.length ? tom.length + ' trips tomorrow' + (tomOpen ? ', ' + tomOpen + ' to confirm' : ', confirmed') : 'Plan tomorrow', tomOpen || !tom.length ? 'warn' : 'good')}
+      ${tile('fleet', 'Safety equipment', sMiss.length + ' with gaps, ' + sNone.length + ' not audited', sMiss.length ? 'bad' : sNone.length ? 'warn' : 'good')}
+      ${tile('faults', 'Fleet health', unfit.length + ' unfit, ' + defects.length + ' defects', unfit.length ? 'bad' : defects.length ? 'warn' : 'good')}
+      ${tile('papers', 'Documents', expired.length + ' expired, ' + soon.length + ' soon', expired.length ? 'bad' : soon.length ? 'warn' : 'good')}
+      ${tile('maint', 'Maintenance', wd.length + ' washes due, ' + bd.length + ' breakdowns', bd.length ? 'bad' : wd.length ? 'warn' : 'good')}
+      ${tile('actions', 'Action items', ai.length + ' open' + (aiLate.length ? ', ' + aiLate.length + ' overdue' : ''), aiLate.length ? 'bad' : ai.length ? 'warn' : 'good')}
+      ${tile('incidents', 'Incidents', inc.length + ' not repaired', inc.length ? 'warn' : 'good')}
+      ${tile('fleet', 'Fleet and photos', P.vehicles.filter(v => v.photo_url).length + ' of ' + P.vehicles.length + ' photographed')}
+      ${tile('reports', 'Report centre', '20 reports, print or Excel')}
+      ${tile('register', 'Asset register', 'All assets, checks and report')}
+      ${tile('report', 'Management summary', 'One page for the boss')}
+      ${tile('data', 'Data and sync', 'Backup and settings')}
+    </div>`;
+    $$('[data-mod]', el).forEach(b => b.onclick = () => { const m = b.dataset.mod.split(':'); if (m[1]) flK = m[1]; goto(m[0]); });
+    const r = $('#hRe'); if (r) r.onclick = () => loadAll(false);
+    $('#hIssue').onclick = () => openAction(null);
+  }
+
+  /* ---------- Documents: expiry list (data from the register) ---------- */
+  let dTab = 'Expiry';
+  function paintExpiry() {
+    const docs = expDocs().filter(d => d.left <= 60);
+    return docs.length ? `<div class="dp-wrap"><table class="mini dp-tbl"><thead><tr><th>Vehicle</th><th>Document</th><th>Expires</th><th>Status</th><th></th></tr></thead><tbody>${docs.map(d => `<tr><td><b>${esc(vlabel(veh(d.asset_id)))}</b></td><td>${esc(d.document_type)}</td><td>${esc(fmtD(d.expiry_date))}</td><td>${d.left < 0 ? chip('Expired ' + (-d.left) + 'd', 'bad') : chip(d.left + ' days', d.left <= 30 ? 'warn' : 'info')}</td><td><button class="btn" data-dupd="${d.id}" type="button">Update</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nothing expired or expiring in 60 days.</p>';
+  }
+  function openDocUpdate(id) {
+    const d = (P.adocs || []).find(x => x.id === id); if (!d) return; const v = veh(d.asset_id);
+    openModal(`<h3>Update document</h3><p><b>${esc(vlabel(v))}</b> ${esc(d.document_type)}<br><span class="muted">Current expiry ${esc(fmtD(d.expiry_date))}</span></p>
+      <div class="grid"><label>New expiry<input id="duE" type="date"></label><label>Certificate no<input id="duC" value="${esc(d.certificate_no || '')}"></label>
+      <label>Done by<input id="duP" list="pPers"><datalist id="pPers">${P.drivers.map(x => `<option value="${esc(x.name)}">`).join('')}</datalist></label></div>
+      <div class="row"><button class="btn primary" id="duOk" type="button">Save</button><button class="btn" id="duNo" type="button">Cancel</button></div>`);
+    $('#duNo').onclick = closeModal;
+    $('#duOk').onclick = () => act(async () => {
+      const e = $('#duE').value; if (!e) throw new Error('Enter the new expiry date');
+      await api('PATCH', 'asset_documents?id=eq.' + id, { expiry_date: e, certificate_no: $('#duC').value.trim() || null });
+      await api('POST', 'doc_log', { vehicle_id: d.asset_id, doc: d.document_type, action: 'Updated', person: $('#duP').value.trim(), log_date: todayISO(), expiry: e, note: '', created_by: who() });
+      closeModal(); await loadAll(true);
+    }, 'Updated');
+  }
+
+  /* ---------- Maintenance: washing and breakdowns ---------- */
+  let mTab = 'Washing';
+  function paintMaint() {
+    const el = $('#view-maint'); if (!el) return;
+    const bds = P.bds || [], open = bds.filter(b => b.status !== 'Fixed');
+    let body;
+    if (mTab === 'Washing') {
+      const sch = P.vehicles.map(v => ({ v, i: washInfo(v) })).filter(x => x.i).sort((a, b) => b.i.late - a.i.late);
+      body = `<div class="row"><button class="btn primary" id="mSet" type="button">Set wash schedule</button></div>` + (sch.length ? `<div class="dp-wrap"><table class="mini dp-tbl"><thead><tr><th>Vehicle</th><th>Every</th><th>Last washed</th><th>Next</th><th></th></tr></thead><tbody>${sch.map(x => `<tr><td><b>${esc(vlabel(x.v))}</b><div class="muted">${esc(kindOf(x.v))}</div></td><td>${x.i.w.every_days}d</td><td>${esc(x.i.w.last_washed ? fmtD(x.i.w.last_washed) : 'never')}</td><td>${x.i.late >= 0 ? chip(x.i.late ? x.i.late + 'd late' : 'Due today', 'bad') : esc(shortDate(x.i.next))}</td><td><button class="btn" data-wd1="${x.v.id}" type="button">Washed today</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No wash schedule yet. Tap Set wash schedule.</p>');
+    } else {
+      const list = mTab === 'Open breakdowns' ? open : bds.filter(b => b.status === 'Fixed').slice(0, 100);
+      body = `<div class="row"><button class="btn primary" id="bAdd" type="button">Log breakdown</button><button class="btn" id="bX" type="button">Excel</button></div>` + (list.length ? `<div class="dp-wrap"><table class="mini dp-tbl"><thead><tr><th>Date</th><th>Vehicle</th><th>What happened</th><th>Action</th><th>Status</th><th></th></tr></thead><tbody>${list.map(b => `<tr><td>${esc(shortDate(b.bd_date))}</td><td><b>${esc(vlabel(veh(b.vehicle_id)))}</b>${b.location ? '<div class="muted">' + esc(b.location) + '</div>' : ''}${b.driver_name ? '<div class="muted">' + esc(b.driver_name) + '</div>' : ''}</td><td>${esc(b.description)}</td><td>${esc(b.action_taken)}</td><td>${chip(b.status, b.status === 'Fixed' ? 'ok' : b.status === 'In workshop' ? 'warn' : 'bad')}${b.fixed_date ? '<div class="muted">' + esc(shortDate(b.fixed_date)) + '</div>' : ''}</td><td><button class="btn" data-bde="${b.id}" type="button">Update</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">None.</p>');
+    }
+    el.innerHTML = `${err ? `<div class="fc warnbox"><b>${esc(err)}</b></div>` : ''}<div class="dp-bar"><span class="dp-title"><b>Maintenance</b></span></div>
+      <div class="chips">${['Washing', 'Open breakdowns (' + open.length + ')', 'Fixed'].map(t => { const k = t.replace(/ \(\d+\)/, ''); return `<button type="button" class="chip${mTab === k ? ' on' : ''}" data-mt="${k}">${t}</button>`; }).join('')}</div>${body}`;
+    $$('[data-mt]', el).forEach(b => b.onclick = () => { mTab = b.dataset.mt; paintMaint(); });
+    const set = $('#mSet'); if (set) set.onclick = openWash;
+    $$('[data-wd1]', el).forEach(b => b.onclick = () => act(async () => { await api('PATCH', 'wash_plan?vehicle_id=eq.' + b.dataset.wd1, { last_washed: todayISO() }); await loadAll(true); }, 'Marked washed'));
+    const add = $('#bAdd'); if (add) add.onclick = () => openBreakdown(null);
+    const bx = $('#bX'); if (bx) bx.onclick = () => act(excelBreakdowns);
+    $$('[data-bde]', el).forEach(b => b.onclick = () => openBreakdown((P.bds || []).find(x => x.id === +b.dataset.bde)));
+  }
+  function openBreakdown(b) {
+    const a = b || { bd_date: todayISO(), status: 'Reported' };
+    openModal(`<h3>${b ? 'Update breakdown' : 'Log breakdown'}</h3><div class="grid">
+      <label class="span2">Vehicle<select id="bVeh">${vehOptions(a.vehicle_id || '', ['Horse', 'Rigid', 'Truck', 'Light vehicle', 'Trailer'])}</select></label>
+      <label>Date<input id="bDate" type="date" value="${esc(a.bd_date)}"></label><label>Where<input id="bLoc" value="${esc(a.location || '')}"></label>
+      <label>Driver<input id="bDrv" list="bDrvL" value="${esc(a.driver_name || '')}"><datalist id="bDrvL">${P.drivers.map(x => `<option value="${esc(x.name)}">`).join('')}</datalist></label>
+      <label>Status<select id="bSt">${['Reported', 'In workshop', 'Fixed'].map(s => `<option${a.status === s ? ' selected' : ''}>${s}</option>`).join('')}</select></label>
+      <label class="span2">What happened<input id="bDesc" value="${esc(a.description || '')}" placeholder="Engine overheated, flat tyres, no start"></label>
+      <label class="span2">Action taken<input id="bAct" value="${esc(a.action_taken || '')}"></label></div>
+      <div class="row"><button class="btn primary" id="bOk" type="button">Save</button><button class="btn" id="bNo" type="button">Cancel</button>${b ? '<button class="btn danger" id="bDel" type="button">Delete</button>' : ''}</div>`);
+    $('#bNo').onclick = closeModal;
+    if (b) $('#bDel').onclick = () => { if (!confirm('Delete this breakdown?')) return; act(async () => { await api('DELETE', 'breakdowns?id=eq.' + b.id); closeModal(); await loadAll(true); }); };
+    $('#bOk').onclick = () => act(async () => {
+      const vid = $('#bVeh').value; if (!vid) throw new Error('Choose a vehicle'); const st = $('#bSt').value;
+      const body = { vehicle_id: vid, bd_date: $('#bDate').value || todayISO(), location: $('#bLoc').value.trim(), driver_name: $('#bDrv').value.trim(), description: $('#bDesc').value.trim(), action_taken: $('#bAct').value.trim(), status: st, fixed_date: st === 'Fixed' ? (a.fixed_date || todayISO()) : null };
+      if (b) await api('PATCH', 'breakdowns?id=eq.' + b.id, body); else await api('POST', 'breakdowns', Object.assign(body, { created_by: who() }));
+      closeModal(); await loadAll(true);
+    }, 'Saved');
+  }
+  async function excelBreakdowns() {
+    await loadScript('exceljs.min.js');
+    const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Breakdowns');
+    styleSheet(ws, 'Breakdowns', 'Printed ' + new Date().toLocaleDateString('en-GB'), ['Date', 'Vehicle', 'Type', 'Where', 'Driver', 'What happened', 'Action taken', 'Status', 'Fixed'], [12, 22, 14, 18, 18, 40, 30, 12, 12]);
+    addBody(ws, (P.bds || []).map(b => { const v = veh(b.vehicle_id); return [b.bd_date, vlabel(v), v ? kindOf(v) : '', b.location, b.driver_name, b.description, b.action_taken, b.status, b.fixed_date || '']; }));
+    const buf = await wb.xlsx.writeBuffer();
+    download('Breakdowns ' + todayISO() + '.xlsx', new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  }
+
+  /* ---------- Safety equipment and truck status ---------- */
+  const STATUSES = ['Operational', 'Standby', 'Running with defects', 'Grounded', 'Awaiting parts', 'In workshop', 'Not inspected'];
+  const STAT_CLS = { 'Operational': 'ok', 'Standby': 'info', 'Running with defects': 'warn', 'Grounded': 'bad', 'Awaiting parts': 'bad', 'In workshop': 'warn', 'Not inspected': 'mute' };
+  const SAFETY = [['Fire extinguisher', 1, ['Horse', 'Rigid', 'Truck', 'Light vehicle']], ['Warning triangles', 0, ['Horse', 'Rigid', 'Truck', 'Light vehicle', 'Trailer']], ['First aid kit', 1, ['Horse', 'Rigid', 'Truck', 'Light vehicle']], ['Spare wheel', 0, ['Horse', 'Rigid', 'Truck', 'Light vehicle', 'Trailer']], ['Jack and wheel spanner', 0, ['Horse', 'Rigid', 'Truck', 'Light vehicle', 'Trailer']], ['Wheel chocks', 0, ['Horse', 'Rigid', 'Truck', 'Trailer']], ['Reflective vest', 0, ['Horse', 'Rigid', 'Truck', 'Light vehicle']], ['Reflective tape / markers', 0, ['Horse', 'Rigid', 'Truck', 'Trailer']], ['Torch', 0, ['Horse', 'Rigid', 'Truck']]];
+  const safeItems = v => SAFETY.filter(x => x[2].includes(kindOf(v)));
+  const safeRows = vid => (P.safety || []).filter(x => x.asset_id === vid);
+  function safeState(v) {
+    const rows = safeRows(v.id), items = safeItems(v), miss = [], exp = [];
+    items.forEach(it => { const r = rows.find(x => x.item === it[0]); if (!r) return; if (r.present === 'No') miss.push(it[0]); else if (r.present === 'Yes' && r.expiry && dIn(r.expiry) < 0) exp.push(it[0] + ' expired'); else if (r.present === 'Yes' && r.expiry && dIn(r.expiry) <= 30) exp.push(it[0] + ' expires ' + fmtD(r.expiry)); });
+    const audited = items.length ? items.filter(it => rows.some(x => x.item === it[0])).length : 0;
+    return { miss, exp, audited, total: items.length, last: rows.reduce((m, x) => x.checked_date > m ? x.checked_date : m, '') };
+  }
+  const safeChip = st => !st.audited ? chip('Safety not audited', 'mute') : st.miss.length ? chip('Missing: ' + st.miss.join(', '), 'bad') : st.exp.length ? chip(st.exp[0], 'warn') : st.audited < st.total ? chip('Safety part audited', 'warn') : chip('Safety complete', 'ok');
+  function openSafety(vid) {
+    const v = veh(vid); if (!v) return; const rows = safeRows(vid), items = safeItems(v);
+    openModal(`<h3>Safety equipment</h3><p><b>${esc(vlabel(v))}</b> <span class="muted">${esc(kindOf(v))}</span></p>
+      <div class="dp-wrap"><table class="mini"><thead><tr><th>Item</th><th>Present</th><th>Qty</th><th>Expiry / service</th></tr></thead><tbody>${items.map(it => { const r = rows.find(x => x.item === it[0]) || {}; return `<tr><td>${esc(it[0])}</td><td><select data-sp="${esc(it[0])}">${['', 'Yes', 'No', 'NA'].map(o => `<option value="${o}"${(r.present || '') === o ? ' selected' : ''}>${o || 'Not checked'}</option>`).join('')}</select></td><td><input type="number" min="0" style="width:3.6em" data-sq="${esc(it[0])}" value="${r.qty == null ? '' : r.qty}"></td><td>${it[1] ? `<input type="date" data-se="${esc(it[0])}" value="${esc(r.expiry || '')}">` : ''}</td></tr>`; }).join('')}</tbody></table></div>
+      <div class="row"><button class="btn" id="spAll" type="button">All present</button><button class="btn primary" id="spOk" type="button">Save audit</button><button class="btn" id="spNo" type="button">Cancel</button></div>`);
+    $('#spNo').onclick = closeModal;
+    $('#spAll').onclick = () => $$('[data-sp]').forEach(s => { if (!s.value) s.value = 'Yes'; });
+    $('#spOk').onclick = () => act(async () => {
+      const body = []; items.forEach(it => { const p = $(`[data-sp="${CSS.escape(it[0])}"]`).value; if (!p) return; const q = $(`[data-sq="${CSS.escape(it[0])}"]`).value, e = it[1] ? $(`[data-se="${CSS.escape(it[0])}"]`).value : ''; body.push({ asset_id: vid, item: it[0], present: p, qty: q === '' ? null : +q, expiry: e || null, checked_date: todayISO(), checked_by: who() }); });
+      if (!body.length) throw new Error('Mark at least one item');
+      await api('POST', 'safety_equipment?on_conflict=asset_id,item', body, 'resolution=merge-duplicates,return=representation');
+      closeModal(); await loadAll(true);
+    }, 'Safety audit saved');
+  }
+
+  /* ---------- Action items: driver issues to work later ---------- */
+  let aTab = 'Open';
+  function paintActions() {
+    const el = $('#view-actions'); if (!el) return;
+    const all = P.acts || [], today = todayISO();
+    const open = all.filter(a => a.status === 'Open'), prog = all.filter(a => a.status === 'In progress'), done = all.filter(a => a.status === 'Done');
+    const late = a => a.status !== 'Done' && a.due_date && a.due_date < today;
+    const list = (aTab === 'Open' ? open : aTab === 'In progress' ? prog : aTab === 'Done' ? done.slice(0, 150) : all.slice(0, 300)).slice().sort((a, b) => (a.priority === 'High' ? 0 : 1) - (b.priority === 'High' ? 0 : 1) || (a.due_date || '9') .localeCompare(b.due_date || '9'));
+    el.innerHTML = `${err ? `<div class="fc warnbox"><b>${esc(err)}</b></div>` : ''}<div class="dp-bar"><span class="dp-title"><b>Action items</b> <span class="muted">driver issues and follow-ups</span></span></div>
+      <div class="row"><button class="btn primary" id="aiAdd" type="button">+ Log issue</button><button class="btn" id="aiX" type="button">Excel</button></div>
+      <div class="chips">${[['Open', open.length], ['In progress', prog.length], ['Done', done.length], ['All', all.length]].map(t => `<button type="button" class="chip${aTab === t[0] ? ' on' : ''}" data-at="${t[0]}">${t[0]} (${t[1]})</button>`).join('')}</div>
+      ${list.length ? list.map(a => { const v = veh(a.vehicle_id); return `<div class="fc ${late(a) ? 'warnbox' : ''}"><h4>${esc(a.driver_name || 'No driver')}${v ? ' · ' + esc(vlabel(v)) : ''} ${chip(a.priority, a.priority === 'High' ? 'bad' : a.priority === 'Low' ? 'mute' : 'info')} ${chip(a.status, a.status === 'Done' ? 'ok' : a.status === 'In progress' ? 'warn' : 'bad')}${late(a) ? ' ' + chip('Overdue', 'bad') : ''}</h4>
+        <div>${esc(a.issue)}</div><div class="muted">Logged ${esc(fmtD(a.created_date))}${a.due_date ? ' · Due ' + esc(fmtD(a.due_date)) : ''}${a.status !== 'Done' ? ' · ' + (-dIn(a.created_date)) + ' days open' : ''}</div>
+        ${a.resolution ? `<div><b>Outcome:</b> ${esc(a.resolution)}${a.done_date ? ' <span class="muted">(' + esc(fmtD(a.done_date)) + ')</span>' : ''}</div>` : ''}
+        <div class="row">${a.status === 'Open' ? `<button class="btn" data-as="${a.id}" data-to="In progress" type="button">Start</button>` : ''}${a.status !== 'Done' ? `<button class="btn primary" data-as="${a.id}" data-to="Done" type="button">Done</button>` : `<button class="btn" data-as="${a.id}" data-to="Open" type="button">Reopen</button>`}<button class="btn" data-ae="${a.id}" type="button">Edit</button></div></div>`; }).join('') : '<p class="muted">Nothing here.</p>'}`;
+    $$('[data-at]', el).forEach(b => b.onclick = () => { aTab = b.dataset.at; paintActions(); });
+    $('#aiAdd').onclick = () => openAction(null);
+    $('#aiX').onclick = () => act(excelActions);
+    $$('[data-ae]', el).forEach(b => b.onclick = () => openAction((P.acts || []).find(x => x.id === +b.dataset.ae)));
+    $$('[data-as]', el).forEach(b => b.onclick = () => act(async () => {
+      const to = b.dataset.to, id = +b.dataset.as; let note = null;
+      if (to === 'Done') { note = prompt('What was done? (optional)', ''); if (note === null) return; }
+      await api('PATCH', 'action_items?id=eq.' + id, to === 'Done' ? { status: 'Done', done_date: todayISO(), resolution: note.trim() } : to === 'Open' ? { status: 'Open', done_date: null } : { status: to });
+      await loadAll(true);
+    }));
+  }
+  function openAction(a0) {
+    const a = a0 || { created_date: todayISO(), priority: 'Normal', status: 'Open' };
+    openModal(`<h3>${a0 ? 'Edit action item' : 'Log driver issue'}</h3><div class="grid">
+      <label>Driver<input id="aiDrv" list="aiDrvL" value="${esc(a.driver_name || '')}"><datalist id="aiDrvL">${P.drivers.map(x => `<option value="${esc(x.name)}">`).join('')}</datalist></label>
+      <label>Vehicle (optional)<select id="aiVeh">${vehOptions(a.vehicle_id || '', ['Horse', 'Rigid', 'Truck', 'Light vehicle', 'Trailer'], true)}</select></label>
+      <label class="span2">Issue<input id="aiIssue" value="${esc(a.issue || '')}" placeholder="What the driver reported or asked for"></label>
+      <label>Priority<select id="aiPri">${['Low', 'Normal', 'High'].map(p => `<option${a.priority === p ? ' selected' : ''}>${p}</option>`).join('')}</select></label>
+      <label>Do by<input id="aiDue" type="date" value="${esc(a.due_date || '')}"></label>
+      ${a0 ? `<label class="span2">Outcome / notes<input id="aiRes" value="${esc(a.resolution || '')}"></label>` : ''}</div>
+      <div class="row"><button class="btn primary" id="aiOk" type="button">Save</button><button class="btn" id="aiNo" type="button">Cancel</button>${a0 ? '<button class="btn danger" id="aiDel" type="button">Delete</button>' : ''}</div>`);
+    $('#aiNo').onclick = closeModal;
+    if (a0) $('#aiDel').onclick = () => { if (!confirm('Delete this item?')) return; act(async () => { await api('DELETE', 'action_items?id=eq.' + a0.id); closeModal(); await loadAll(true); }); };
+    $('#aiOk').onclick = () => act(async () => {
+      const issue = $('#aiIssue').value.trim(); if (!issue) throw new Error('Write the issue');
+      const body = { driver_name: $('#aiDrv').value.trim(), vehicle_id: $('#aiVeh').value || null, issue, priority: $('#aiPri').value, due_date: $('#aiDue').value || null };
+      if (a0) { body.resolution = ($('#aiRes').value || '').trim(); await api('PATCH', 'action_items?id=eq.' + a0.id, body); } else await api('POST', 'action_items', Object.assign(body, { created_date: todayISO(), created_by: who() }));
+      closeModal(); await loadAll(true);
+    }, 'Saved');
+  }
+  async function excelActions() {
+    await loadScript('exceljs.min.js');
+    const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Action items');
+    styleSheet(ws, 'Action items', 'Printed ' + new Date().toLocaleDateString('en-GB'), ['Logged', 'Driver', 'Vehicle', 'Issue', 'Priority', 'Status', 'Do by', 'Done', 'Outcome'], [12, 18, 20, 44, 10, 12, 12, 12, 36]);
+    addBody(ws, (P.acts || []).map(a => [a.created_date, a.driver_name, a.vehicle_id ? vlabel(veh(a.vehicle_id)) : '', a.issue, a.priority, a.status, a.due_date || '', a.done_date || '', a.resolution]));
+    const buf = await wb.xlsx.writeBuffer();
+    download('Action items ' + todayISO() + '.xlsx', new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  }
+
+  /* ---------- Incidents: damage with photos ---------- */
+  let iTab = 'Not repaired';
+  function shrink(file) {
+    return new Promise((res, rej) => {
+      const img = new Image(), u = URL.createObjectURL(file);
+      img.onload = () => { const k = Math.min(1, 1280 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); c.toBlob(b => { URL.revokeObjectURL(u); b ? res(b) : rej(new Error('Could not read the photo')); }, 'image/jpeg', 0.72); };
+      img.onerror = () => rej(new Error('Could not read the photo')); img.src = u;
+    });
+  }
+  async function uploadPhoto(file, prefix) {
+    const blob = await shrink(file), name = `${prefix || ''}${todayISO()}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+    const r = await fetch(`${SBU}/storage/v1/object/incident-photos/${name}`, { method: 'POST', headers: { apikey: SBK, Authorization: 'Bearer ' + (AR.auth() ? AR.auth().access : SBK), 'Content-Type': 'image/jpeg' }, body: blob });
+    if (!r.ok) throw new Error('Photo upload failed');
+    return `${SBU}/storage/v1/object/public/incident-photos/${name}`;
+  }
+  function paintInc() {
+    const el = $('#view-incidents'); if (!el) return;
+    const all = P.incs || [], np = all.filter(i => i.repair_status !== 'Repaired');
+    const list = iTab === 'All' ? all : iTab === 'Repaired' ? all.filter(i => i.repair_status === 'Repaired') : np;
+    el.innerHTML = `${err ? `<div class="fc warnbox"><b>${esc(err)}</b></div>` : ''}<div class="dp-bar"><span class="dp-title"><b>Incidents and damage</b></span></div>
+      <div class="row"><button class="btn primary" id="iAdd" type="button">Report incident</button><button class="btn" id="iX" type="button">Excel</button></div>
+      <div class="chips">${['Not repaired', 'Repaired', 'All'].map(t => `<button type="button" class="chip${iTab === t ? ' on' : ''}" data-it="${t}">${t}${t === 'Not repaired' ? ' (' + np.length + ')' : ''}</button>`).join('')}</div>
+      ${list.length ? list.map(i => { const v = veh(i.vehicle_id), ph = Array.isArray(i.photos) ? i.photos : []; return `<div class="fc"><h4>${esc(i.kind)}: ${esc(v ? vlabel(v) : i.property_text || 'Property')} ${chip(i.repair_status, i.repair_status === 'Repaired' ? 'ok' : 'bad')}</h4>
+        <div class="muted">${esc(fmtD(i.inc_date))}${i.driver_name ? ' · Driver: ' + esc(i.driver_name) : ''}${i.reported_by ? ' · Reported by: ' + esc(i.reported_by) : ''}${v && i.property_text ? ' · ' + esc(i.property_text) : ''}</div>
+        ${i.what_happened ? `<div><b>What happened:</b> ${esc(i.what_happened)}</div>` : ''}${i.description ? `<div><b>Damage:</b> ${esc(i.description)}</div>` : ''}${i.est_cost != null ? `<div><b>Estimated cost:</b> ${esc(i.est_cost)}</div>` : ''}${i.submitted_to ? `<div><b>Submitted to:</b> ${esc(i.submitted_to)}</div>` : ''}${i.action_taken ? `<div><b>Action:</b> ${esc(i.action_taken)}</div>` : ''}${i.repaired_date ? `<div class="muted">Repaired ${esc(fmtD(i.repaired_date))}</div>` : ''}
+        ${ph.length ? `<div class="dp-photos">${ph.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="Damage photo" loading="lazy"></a>`).join('')}</div>` : ''}
+        <div class="row"><button class="btn" data-ie="${i.id}" type="button">Update</button></div></div>`; }).join('') : '<p class="muted">Nothing here.</p>'}`;
+    $('#iAdd').onclick = () => openIncident(null);
+    $('#iX').onclick = () => act(excelIncidents);
+    $$('[data-it]', el).forEach(b => b.onclick = () => { iTab = b.dataset.it; paintInc(); });
+    $$('[data-ie]', el).forEach(b => b.onclick = () => openIncident((P.incs || []).find(x => x.id === +b.dataset.ie)));
+  }
+  function openIncident(inc) {
+    const a = inc || { inc_date: todayISO(), kind: 'Asset damaged', repair_status: 'Not repaired', photos: [] };
+    openModal(`<h3>${inc ? 'Update incident' : 'Report incident'}</h3><div class="grid">
+      <label>Type<select id="inKind">${['Asset damaged', 'Property damage'].map(k => `<option${a.kind === k ? ' selected' : ''}>${k}</option>`).join('')}</select></label>
+      <label>Date<input id="inDate" type="date" value="${esc(a.inc_date)}"></label>
+      <label class="span2">Vehicle involved (if any)<select id="inVeh">${vehOptions(a.vehicle_id || '', ['Horse', 'Rigid', 'Truck', 'Light vehicle', 'Trailer'], true)}</select></label>
+      <label class="span2">Asset or property damaged<input id="inProp" value="${esc(a.property_text || '')}" placeholder="Gate, fence, third party car, tank"></label>
+      <label>Driver involved<input id="inDrv" list="inDrvL" value="${esc(a.driver_name || '')}"><datalist id="inDrvL">${P.drivers.map(x => `<option value="${esc(x.name)}">`).join('')}</datalist></label>
+      <label>Reported by<input id="inRep" value="${esc(a.reported_by || '')}"></label>
+      <label class="span2">What happened<input id="inWhat" value="${esc(a.what_happened || '')}"></label>
+      <label class="span2">Description of the damage<input id="inDesc" value="${esc(a.description || '')}"></label>
+      <label>Estimated cost<input id="inCost" type="number" inputmode="decimal" min="0" step="any" value="${a.est_cost == null ? '' : esc(a.est_cost)}"></label>
+      <label>Submitted to<input id="inSub" value="${esc(a.submitted_to || '')}" placeholder="Manager, insurer, police"></label>
+      <label class="span2">Action taken<input id="inAct" value="${esc(a.action_taken || '')}"></label>
+      <label>Repair status<select id="inSt">${['Not repaired', 'Repaired'].map(s => `<option${a.repair_status === s ? ' selected' : ''}>${s}</option>`).join('')}</select></label>
+      <label>Photos<input id="inPh" type="file" accept="image/*" multiple></label></div>
+      ${(a.photos || []).length ? `<div class="muted">${a.photos.length} photo${a.photos.length > 1 ? 's' : ''} already saved. New photos are added.</div>` : ''}
+      <div class="row"><button class="btn primary" id="inOk" type="button">Save</button><button class="btn" id="inNo" type="button">Cancel</button>${inc ? '<button class="btn danger" id="inDel" type="button">Delete</button>' : ''}</div>`);
+    $('#inNo').onclick = closeModal;
+    if (inc) $('#inDel').onclick = () => { if (!confirm('Delete this incident?')) return; act(async () => { await api('DELETE', 'incidents?id=eq.' + inc.id); closeModal(); await loadAll(true); }); };
+    $('#inOk').onclick = () => act(async () => {
+      const vid = $('#inVeh').value || null, prop = $('#inProp').value.trim(), desc = $('#inDesc').value.trim();
+      if (!vid && !prop) throw new Error('Say which vehicle or property was damaged'); const what = $('#inWhat').value.trim(); if (!what && !desc) throw new Error('Say what happened');
+      const files = [...($('#inPh').files || [])]; const photos = (a.photos || []).slice();
+      if (files.length) toast('Uploading photos...');
+      for (const f of files) photos.push(await uploadPhoto(f));
+      const st = $('#inSt').value;
+      const body = { kind: $('#inKind').value, inc_date: $('#inDate').value || todayISO(), vehicle_id: vid, property_text: prop, driver_name: $('#inDrv').value.trim(), description: desc, what_happened: what, reported_by: $('#inRep').value.trim(), est_cost: $('#inCost').value === '' ? null : +$('#inCost').value, submitted_to: $('#inSub').value.trim(), action_taken: $('#inAct').value.trim(), repair_status: st, repaired_date: st === 'Repaired' ? (a.repaired_date || todayISO()) : null, photos };
+      if (inc) await api('PATCH', 'incidents?id=eq.' + inc.id, body); else await api('POST', 'incidents', Object.assign(body, { created_by: who() }));
+      closeModal(); await loadAll(true);
+    }, 'Saved');
+  }
+  async function excelIncidents() {
+    await loadScript('exceljs.min.js');
+    const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Incidents');
+    styleSheet(ws, 'Incidents and damage', 'Printed ' + new Date().toLocaleDateString('en-GB'), ['Date', 'Type', 'Vehicle', 'Asset or property', 'Driver involved', 'Reported by', 'What happened', 'Damage', 'Estimated cost', 'Action taken', 'Submitted to', 'Status', 'Repaired', 'Photos'], [12, 16, 20, 22, 16, 16, 36, 36, 12, 30, 18, 14, 12, 50]);
+    addBody(ws, (P.incs || []).map(i => { const v = veh(i.vehicle_id); return [i.inc_date, i.kind, v ? vlabel(v) : '', i.property_text, i.driver_name, i.reported_by, i.what_happened, i.description, i.est_cost == null ? '' : i.est_cost, i.action_taken, i.submitted_to, i.repair_status, i.repaired_date || '', (i.photos || []).join('\n')]; }));
+    const buf = await wb.xlsx.writeBuffer();
+    download('Incidents ' + todayISO() + '.xlsx', new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  }
+
+  /* ---------- FLEET: asset photos ---------- */
+  let flQ = '', flK = 'All';
+  function paintFleet() {
+    const el = $('#view-fleet'); if (!el) return;
+    const q = flQ.toLowerCase(), today = todayISO();
+    const uns = new Set(unseenList(seenDays()).map(x => x.v.id));
+    const list = P.vehicles.filter(v => (flK === 'All' || (flK === 'Not seen' && uns.has(v.id)) || kindOf(v) === flK || (flK === 'Truck' && /Horse|Rigid|Truck/.test(kindOf(v)))) && (!q || (vlabel(v) + ' ' + (v.model || '')).toLowerCase().includes(q)));
+    const withPh = P.vehicles.filter(v => v.photo_url).length;
+    el.innerHTML = `${err ? `<div class="fc warnbox"><b>${esc(err)}</b></div>` : ''}<div class="dp-bar"><span class="dp-title"><b>Fleet and photos</b> <span class="muted">${withPh} of ${P.vehicles.length} have a photo</span></span></div>
+      <div class="chips">${['All', 'Truck', 'Light vehicle', 'Trailer', 'Not seen'].map(k => `<button type="button" class="chip${flK === k ? ' on' : ''}" data-fk="${k}">${k}${k === 'Not seen' ? ' (' + uns.size + ')' : ''}</button>`).join('')}</div>
+      <label class="muted">Flag assets not seen for <input id="flD" type="number" min="1" style="width:4em" value="${seenDays()}"> days</label>
+      <input id="flQ" type="search" placeholder="Search GCF number, plate or model" value="${esc(flQ)}" style="width:100%;margin:6px 0">
+      <div class="dp-fleet">${list.map(v => { const f = fitness(v, today); return `<div class="dp-asset"><div class="dp-thumb">${v.photo_url ? `<a href="${esc(v.photo_url)}" target="_blank" rel="noopener"><img src="${esc(v.photo_url)}" alt="" loading="lazy"></a>` : '<span class="muted">No photo</span>'}</div>
+        <div class="dp-ainfo"><b>${esc(vlabel(v))}</b><div class="muted">${esc(kindOf(v))}${v.model ? ' · ' + esc(v.model) : ''}</div><div>${fitChip(f)}${uns.has(v.id) ? ' ' + chip('Not seen', 'warn') : ''} ${safeChip(safeState(v))}</div><label class="muted">Status <select data-st="${v.id}">${STATUSES.map(o => `<option${v.status === o ? ' selected' : ''}>${o}</option>`).join('')}</select></label><div class="muted">Last seen: ${esc(seenTxt(lastSeen(v)))}</div>
+        <label class="btn dp-snap">${v.photo_url ? 'Retake photo' : 'Take photo'}<input type="file" accept="image/*" capture="environment" data-snap="${v.id}" hidden></label> <button class="btn dp-snap" data-seen="${v.id}" type="button">Seen today</button> <button class="btn dp-snap" data-safe="${v.id}" type="button">Safety kit</button></div></div>`; }).join('') || '<p class="muted">No vehicles.</p>'}</div>`;
+    $$('[data-fk]', el).forEach(b => b.onclick = () => { flK = b.dataset.fk; paintFleet(); });
+    const sq = $('#flQ'); sq.oninput = e => { flQ = e.target.value; const p = e.target.selectionStart; paintFleet(); const n = $('#flQ'); n.focus(); n.setSelectionRange(p, p); };
+    const fd = $('#flD'); if (fd) fd.onchange = () => { localStorage.setItem('dp.seenDays', Math.max(1, +fd.value || 14)); paint(); };
+    $$('[data-seen]', el).forEach(b => b.onclick = () => act(async () => { await api('POST', 'sightings', { asset_id: b.dataset.seen, seen_date: todayISO(), source: 'Seen on site', created_by: who() }); await loadAll(true); }, 'Marked seen'));
+    $$('[data-safe]', el).forEach(b => b.onclick = () => openSafety(b.dataset.safe));
+    $$('[data-st]', el).forEach(sel => sel.onchange = () => act(async () => { await api('PATCH', 'assets?id=eq.' + sel.dataset.st, { status: sel.value }); const v = veh(sel.dataset.st); if (v) v.status = sel.value; paint(); }, 'Status saved'));
+    $$('[data-snap]', el).forEach(i => i.onchange = () => act(async () => {
+      const f = i.files[0]; if (!f) return; toast('Uploading photo...');
+      const url = await uploadPhoto(f, 'assets/');
+      await api('PATCH', 'assets?id=eq.' + i.dataset.snap, { photo_url: url });
+      const v = veh(i.dataset.snap); if (v) v.photo_url = url;
+      await api('POST', 'sightings', { asset_id: i.dataset.snap, seen_date: todayISO(), source: 'Photo', created_by: who() }); await loadAll(true);
+    }, 'Photo saved'));
+  }
+
+  /* ---------- REPORT CENTRE ---------- */
+  const RP = { from: addDays(todayISO(), -30), to: todayISO(), date: addDays(todayISO(), 1), vid: '', days: 60, seen: 14, photos: true };
+  const RPT = [
+    ['fleet', 'Fleet register with photos', 'Every vehicle: type, model, status today, open faults, last wash'],
+    ['health', 'Fleet health status', 'Unfit, defects, not checked and fit, grouped'],
+    ['faults', 'Open faults', 'All open faults with the vehicle photo'],
+    ['docs', 'Document expiry', 'Expired and expiring documents (set the days)'],
+    ['docsout', 'Documents out and custody', 'Who holds documents now, and the movement history'],
+    ['plan', 'Daily dispatch plan', 'One day: vehicles, day and night drivers, trips, off and sick'],
+    ['log', 'Driver log', 'Confirmed trips for a period, with shifts per driver'],
+    ['drivers', 'Driver shifts summary', 'Day shifts, night shifts, km and days off per driver'],
+    ['absence', 'Off, sick and absent', 'Driver unavailability for a period'],
+    ['checks', 'Daily checks log', 'Which vehicles were checked, and the failed items'],
+    ['wash', 'Washing status', 'Wash schedule: last washed, next due, late'],
+    ['bd', 'Breakdowns', 'Breakdowns for a period with action and status'],
+    ['inc', 'Incidents and damage', 'Damage with photos, action taken, repaired or not'],
+    ['safety', 'Safety equipment audit', 'Extinguishers, triangles, first aid, spare wheel: missing or expired per vehicle'],
+    ['status', 'Truck status', 'Every vehicle and its status: operational, grounded, in workshop'],
+    ['unseen', 'Assets not seen', 'Assets with no sighting, check, trip or photo for a number of days'],
+    ['evidence', 'Work summary (evidence)', 'Per day: checks, faults, trips, documents, photos, breakdowns, incidents'],
+    ['activity', 'Activity log (evidence)', 'Every action with date, time and who did it. Cannot be edited or deleted'],
+    ['actions', 'Action items', 'Driver issues logged in the period: status, who, outcome'],
+    ['hist', 'Vehicle history', 'Everything on one vehicle (choose the vehicle)']
+  ];
+  const NEED = { fleet: '', health: '', faults: '', docs: 'days', docsout: 'range', plan: 'date', log: 'range', drivers: 'range', absence: 'range', checks: 'range', wash: '', bd: 'range', inc: 'range', hist: 'vid range' };
+  function paintReports() {
+    const el = $('#view-reports'); if (!el) return;
+    const keep = document.activeElement && document.activeElement.id;
+    el.innerHTML = `${err ? `<div class="fc warnbox"><b>${esc(err)}</b></div>` : ''}<div class="dp-bar"><span class="dp-title"><b>Report centre</b></span></div>
+      <div class="fc"><div class="grid"><label>From<input id="rF" type="date" value="${RP.from}"></label><label>To<input id="rT" type="date" value="${RP.to}"></label>
+      <label>Day (daily plan)<input id="rD" type="date" value="${RP.date}"></label><label>Expiry within (days)<input id="rDa" type="number" min="0" value="${RP.days}"></label><label>Not seen for (days)<input id="rSe" type="number" min="1" value="${RP.seen}"></label>
+      <label class="span2">Vehicle (history report)<select id="rV">${vehOptions(RP.vid, ['Horse', 'Rigid', 'Truck', 'Light vehicle', 'Trailer'])}</select></label>
+      <label class="span2"><span><input id="rP" type="checkbox"${RP.photos ? ' checked' : ''}> Include asset photos</span></label></div></div>
+      ${RPT.map(r => `<div class="fc dp-rpt"><div><b>${esc(r[1])}</b><div class="muted">${esc(r[2])}</div></div><div class="row"><button class="btn primary" data-rp="${r[0]}" type="button">Print / PDF</button><button class="btn" data-rx="${r[0]}" type="button">Excel</button></div></div>`).join('')}`;
+    const rd = () => { RP.from = $('#rF').value || RP.from; RP.to = $('#rT').value || RP.to; RP.date = $('#rD').value || RP.date; RP.days = +$('#rDa').value || 0; RP.seen = +$('#rSe').value || 14; RP.vid = $('#rV').value; RP.photos = $('#rP').checked; };
+    ['#rF', '#rT', '#rD', '#rDa', '#rSe', '#rV', '#rP'].forEach(s => $(s).onchange = rd);
+    $$('[data-rp]', el).forEach(b => b.onclick = () => { rd(); act(() => runReport(b.dataset.rp, 'print')); });
+    $$('[data-rx]', el).forEach(b => b.onclick = () => { rd(); act(() => runReport(b.dataset.rx, 'excel')); });
+    if (keep && $('#' + keep)) $('#' + keep).focus();
+  }
+  const dname = id => { const d = drv(id); return d ? d.name : ''; };
+  const rangeLbl = () => shortDate(RP.from) + ' to ' + shortDate(RP.to) + ' ' + RP.to.slice(0, 4);
+  const inRange = d => d >= RP.from && d <= RP.to;
+  const KORD = ['Horse', 'Rigid', 'Truck', 'Light vehicle', 'Trailer'];
+  const vsorted = () => P.vehicles.slice().sort((a, b) => KORD.indexOf(kindOf(a)) - KORD.indexOf(kindOf(b)) || vlabel(a).localeCompare(vlabel(b), undefined, { numeric: true }));
+  async function buildReport(id) {
+    const today = todayISO(), R = r => ({ vid: r[0], cells: r.slice(1) });
+    if (id === 'fleet') return { title: 'Fleet register', sub: 'Status on ' + longDate(today), sections: [{ cols: ['Vehicle', 'Type', 'Model', 'Status today', 'Open faults', 'Last washed'], rows: vsorted().map(v => { const w = washInfo(v); return R([v.id, vlabel(v), kindOf(v), v.model || '', fitness(v, today).txt, openFaults(v.id).length, w && w.w.last_washed ? fmtD(w.w.last_washed) : '']); }) }] };
+    if (id === 'health') {
+      const g = { 'Unfit': [], 'Fit, with defects': [], 'Not checked': [], 'Fit': [] };
+      vsorted().forEach(v => { const f = fitness(v, today); g[f.k === 'bad' ? 'Unfit' : f.k === 'warn' ? 'Fit, with defects' : f.k === 'mute' ? 'Not checked' : 'Fit'].push(R([v.id, vlabel(v), kindOf(v), f.txt, openFaults(v.id).map(x => (x.item || x.description) + (x.severity === 'Major' ? ' (major)' : '')).join('; ')])); });
+      return { title: 'Fleet health status', sub: longDate(today), sections: Object.keys(g).map(k => ({ title: k + ' (' + g[k].length + ')', cols: ['Vehicle', 'Type', 'Status', 'Open faults'], rows: g[k] })) };
+    }
+    if (id === 'faults') { const o = P.faults.filter(f => f.status === 'Open'); return { title: 'Open faults', sub: o.length + ' open on ' + longDate(today), sections: [{ cols: ['Vehicle', 'Type', 'Item', 'Severity', 'Problem', 'Reported', 'Days open'], rows: o.sort((a, b) => (a.severity === 'Major' ? 0 : 1) - (b.severity === 'Major' ? 0 : 1)).map(f => { const v = veh(f.vehicle_id); return R([f.vehicle_id, vlabel(v), v ? kindOf(v) : '', f.item, f.severity, f.description, fmtD(f.reported_date), f.reported_date ? -dIn(f.reported_date) : '']); }) }] }; }
+    if (id === 'docs') { const d = expDocs().filter(x => x.left <= RP.days); return { title: 'Document expiry', sub: 'Expired and expiring within ' + RP.days + ' days, from ' + longDate(today), sections: [{ cols: ['Vehicle', 'Type', 'Document', 'Expires', 'Days left'], rows: d.map(x => { const v = veh(x.asset_id); return R([x.asset_id, vlabel(v), v ? kindOf(v) : '', x.document_type, fmtD(x.expiry_date), x.left < 0 ? 'Expired ' + (-x.left) + 'd' : x.left]); }) }] }; }
+    if (id === 'docsout') return { title: 'Documents out and custody', sub: rangeLbl(), sections: [{ title: 'Out now', cols: ['Vehicle', 'Document', 'With', 'Since', 'Days out'], rows: outNow().map(r => R([r.vehicle_id, vlabel(veh(r.vehicle_id)), r.doc, r.person, fmtD(r.log_date), -dIn(r.log_date)])) }, { title: 'Movement history', cols: ['Date', 'Vehicle', 'Document', 'Action', 'Person', 'Note'], rows: papers().filter(r => inRange(r.log_date)).map(r => R([r.vehicle_id, fmtD(r.log_date), vlabel(veh(r.vehicle_id)), r.doc, r.action, r.person, r.note])) }] };
+    if (id === 'plan') {
+      const [pl, ab] = await Promise.all([get('day_plan?select=*&order=id&plan_date=eq.' + RP.date), get('day_absence?select=*&plan_date=eq.' + RP.date)]);
+      return { title: 'Daily dispatch plan', sub: longDate(RP.date), sections: [{ title: 'Vehicles', cols: ['Vehicle', 'Trailer', 'Day shift', 'Night shift', 'Work', 'Trip', 'Km', 'Status'], rows: pl.map(a => R([a.vehicle_id, vlabel(veh(a.vehicle_id)), vlabel(veh(a.trailer_id)), dname(a.driver_ds_id), dname(a.driver_ns_id), a.category, [a.activity, [a.origin, a.destination].filter(Boolean).join(' \u2192 ')].filter(Boolean).join(': '), a.km == null ? '' : a.km, a.status || 'Planned'])) }, { title: 'Off, sick, absent', cols: ['Driver', 'Status'], rows: ab.map(a => R([null, dname(a.driver_id), a.status])) }] };
+    }
+    if (id === 'log' || id === 'drivers') {
+      const pl = await get('day_plan?select=*&order=plan_date,id&plan_date=gte.' + RP.from + '&plan_date=lte.' + RP.to + '&status=eq.Confirmed');
+      const cnt = {}; pl.forEach(a => { [['driver_ds_id', 'd'], ['driver_ns_id', 'n']].forEach(([k, t]) => { if (a[k]) { const c = cnt[a[k]] = cnt[a[k]] || { d: 0, n: 0, km: 0 }; c[t]++; c.km += +a.km || 0; } }); });
+      const per = { title: 'Shifts per driver', cols: ['Driver', 'Day shifts', 'Night shifts', 'Total', 'Km'], rows: Object.keys(cnt).map(k => R([null, dname(k), cnt[k].d, cnt[k].n, cnt[k].d + cnt[k].n, cnt[k].km || ''])) };
+      if (id === 'drivers') { const ab = await get('day_absence?select=*&plan_date=gte.' + RP.from + '&plan_date=lte.' + RP.to); const ac = {}; ab.forEach(a => { ac[a.driver_id] = (ac[a.driver_id] || 0) + 1; }); per.cols.push('Days off, sick, absent'); per.rows.forEach((r, i) => { r.cells.push(ac[Object.keys(cnt)[i]] || 0); }); return { title: 'Driver shifts summary', sub: rangeLbl() + ' (confirmed trips)', sections: [per] }; }
+      return { title: 'Driver log', sub: rangeLbl() + ' (confirmed trips)', sections: [{ title: 'Who drove what', cols: ['Date', 'Vehicle', 'Trailer', 'Day driver', 'Night driver', 'Trip', 'Km'], rows: pl.map(a => R([a.vehicle_id, fmtD(a.plan_date), vlabel(veh(a.vehicle_id)), vlabel(veh(a.trailer_id)), dname(a.driver_ds_id), dname(a.driver_ns_id), [a.activity, [a.origin, a.destination].filter(Boolean).join(' \u2192 ')].filter(Boolean).join(': '), a.km == null ? '' : a.km])) }, per] };
+    }
+    if (id === 'absence') { const ab = await get('day_absence?select=*&order=plan_date&plan_date=gte.' + RP.from + '&plan_date=lte.' + RP.to); return { title: 'Off, sick and absent', sub: rangeLbl(), sections: [{ cols: ['Date', 'Driver', 'Status', 'Note'], rows: ab.map(a => R([null, fmtD(a.plan_date), dname(a.driver_id), a.status, a.note || ''])) }] }; }
+    if (id === 'checks') {
+      const ck = await get('vehicle_checks?select=vehicle_id,check_date,fails,results,checked_by&order=check_date.desc&check_date=gte.' + RP.from + '&check_date=lte.' + RP.to);
+      return { title: 'Daily checks log', sub: rangeLbl(), sections: [{ cols: ['Date', 'Vehicle', 'Fails', 'Failed items', 'Checked by'], rows: ck.map(c => R([c.vehicle_id, fmtD(c.check_date), vlabel(veh(c.vehicle_id)), c.fails, Object.keys(c.results || {}).filter(k => c.results[k] === 'F').join(', '), c.checked_by])) }] };
+    }
+    if (id === 'wash') { const s = P.vehicles.map(v => ({ v, i: washInfo(v) })).filter(x => x.i).sort((a, b) => b.i.late - a.i.late); return { title: 'Washing status', sub: longDate(today), sections: [{ cols: ['Vehicle', 'Type', 'Every (days)', 'Last washed', 'Next due', 'Status'], rows: s.map(x => R([x.v.id, vlabel(x.v), kindOf(x.v), x.i.w.every_days, x.i.w.last_washed ? fmtD(x.i.w.last_washed) : 'never', fmtD(x.i.next), x.i.late > 0 ? x.i.late + ' days late' : x.i.late === 0 ? 'Due today' : 'OK'])) }] }; }
+    if (id === 'bd') return { title: 'Breakdowns', sub: rangeLbl(), sections: [{ cols: ['Date', 'Vehicle', 'Where', 'Driver', 'What happened', 'Action taken', 'Status'], rows: (P.bds || []).filter(b => inRange(b.bd_date)).map(b => R([b.vehicle_id, fmtD(b.bd_date), vlabel(veh(b.vehicle_id)), b.location, b.driver_name, b.description, b.action_taken, b.status + (b.fixed_date ? ' ' + fmtD(b.fixed_date) : '')])) }] };
+    if (id === 'inc') return { title: 'Incidents and damage', sub: rangeLbl(), sections: [{ cols: ['Date', 'Type', 'Vehicle or property', 'Driver involved', 'Reported by', 'What happened', 'Damage', 'Est. cost', 'Action taken', 'Submitted to', 'Status'], imgs: true, rows: (P.incs || []).filter(i => inRange(i.inc_date)).map(i => { const v = veh(i.vehicle_id); return Object.assign(R([i.vehicle_id, fmtD(i.inc_date), i.kind, v ? vlabel(v) + (i.property_text ? ' / ' + i.property_text : '') : i.property_text, i.driver_name, i.reported_by, i.what_happened, i.description, i.est_cost == null ? '' : i.est_cost, i.action_taken, i.submitted_to, i.repair_status + (i.repaired_date ? ' ' + fmtD(i.repaired_date) : '')]), { imgs: Array.isArray(i.photos) ? i.photos : [] }); }) }] };
+    if (id === 'status') return { title: 'Vehicle status', sub: longDate(today), sections: STATUSES.map(st => ({ title: st + ' (' + P.vehicles.filter(v => v.status === st).length + ')', cols: ['Vehicle', 'Type', 'Model', 'Open faults'], rows: vsorted().filter(v => v.status === st).map(v => R([v.id, vlabel(v), kindOf(v), v.model || '', openFaults(v.id).length])) })).filter(x => x.rows.length) };
+    if (id === 'safety') { const rows = vsorted().map(v => ({ v, s: safeState(v) })); return { title: 'Safety equipment audit', sub: longDate(today), sections: [{ cols: ['Vehicle', 'Type', 'Audited', 'Missing', 'Expired or expiring', 'Last audit'], rows: rows.map(x => R([x.v.id, vlabel(x.v), kindOf(x.v), x.s.audited + ' of ' + x.s.total, x.s.miss.join(', '), x.s.exp.join(', '), x.s.last ? fmtD(x.s.last) : 'never'])) }] }; }
+    if (id === 'unseen') { const u = unseenList(RP.seen); return { title: 'Assets not seen', sub: 'No sighting, check, trip or photo for ' + RP.seen + '+ days, as at ' + longDate(today), sections: [{ cols: ['Vehicle', 'Type', 'Last seen', 'Days', 'Source'], rows: u.map(x => R([x.v.id, vlabel(x.v), kindOf(x.v), x.s ? fmtD(x.s.date) : 'never', x.s ? -dIn(x.s.date) : '', x.s ? x.s.src : ''])) }] }; }
+    if (id === 'activity' || id === 'evidence') {
+      const lg = await get('activity_log?select=*&order=at.desc&at=gte.' + encodeURIComponent(new Date(RP.from + 'T00:00:00').toISOString()) + '&at=lte.' + encodeURIComponent(new Date(RP.to + 'T23:59:59').toISOString()) + '&limit=5000');
+      const ld = a => new Date(a); const dk = a => iso2(ld(a)), tm = a => ld(a).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+      if (id === 'activity') return { title: 'Activity log', sub: rangeLbl() + ' · ' + lg.length + ' actions · server time stamps, cannot be edited', sections: [{ cols: ['Date', 'Time', 'Who', 'Action', 'Area', 'Vehicle', 'Detail'], rows: lg.map(a => R([null, fmtD(dk(a.at)), tm(a.at), a.actor, a.action, a.entity, a.label, a.detail])) }] };
+      const days = {}, bump = (d, k) => { const o = days[d] = days[d] || { chk: 0, fl: 0, flc: 0, pl: 0, cf: 0, ai: 0, aid: 0, doc: 0, bd: 0, inc: 0, ph: 0, tot: 0 }; o[k]++; if (k !== 'tot') o.tot++; };
+      lg.forEach(a => { const d = dk(a.at), e = a.entity, add = /^Added/.test(a.action), cl = /"status":"Closed"/.test(a.detail);
+        if (e === 'Daily check') bump(d, 'chk'); else if (e === 'Fault') bump(d, add ? 'fl' : cl ? 'flc' : 'tot'); else if (e === 'Dispatch') bump(d, add ? 'pl' : /"status":"Confirmed"/.test(a.detail) ? 'cf' : 'tot');
+        else if (e === 'Documents' || e === 'Document expiry') bump(d, 'doc'); else if (e === 'Breakdown') bump(d, 'bd'); else if (e === 'Incident') bump(d, 'inc'); else if (e === 'Action item') bump(d, add ? 'ai' : /"status":"Done"/.test(a.detail) ? 'aid' : 'tot'); else if (e === 'Seen' || /"photo":"yes"/.test(a.detail)) bump(d, 'ph'); else bump(d, 'tot'); });
+      const ks = Object.keys(days).sort().reverse(), tot = ks.reduce((t, k) => { Object.keys(days[k]).forEach(x => { t[x] = (t[x] || 0) + days[k][x]; }); return t; }, {});
+      return { title: 'Work summary', sub: rangeLbl() + ' · counted from the activity log', sections: [{ cols: ['Date', 'Daily checks', 'Faults logged', 'Faults closed', 'Trips planned', 'Trips confirmed', 'Issues logged', 'Issues resolved', 'Documents', 'Breakdowns', 'Incidents', 'Assets seen or photographed', 'All actions'], rows: ks.map(k => { const o = days[k]; return R([null, fmtD(k), o.chk, o.fl, o.flc, o.pl, o.cf, o.ai, o.aid, o.doc, o.bd, o.inc, o.ph, o.tot]); }).concat(ks.length ? [R([null, 'TOTAL', tot.chk, tot.fl, tot.flc, tot.pl, tot.cf, tot.ai, tot.aid, tot.doc, tot.bd, tot.inc, tot.ph, tot.tot])] : []) }] };
+    }
+    if (id === 'actions') return { title: 'Action items', sub: 'Logged ' + rangeLbl(), sections: [{ cols: ['Logged', 'Driver', 'Vehicle', 'Issue', 'Priority', 'Status', 'Do by', 'Done', 'Outcome'], rows: (P.acts || []).filter(a => inRange(a.created_date)).map(a => R([a.vehicle_id, fmtD(a.created_date), a.driver_name, a.vehicle_id ? vlabel(veh(a.vehicle_id)) : '', a.issue, a.priority, a.status, a.due_date ? fmtD(a.due_date) : '', a.done_date ? fmtD(a.done_date) : '', a.resolution])) }] };
+    if (id === 'hist') {
+      const v = veh(RP.vid); if (!v) throw new Error('Choose a vehicle in the report options');
+      const trips = await get('day_plan?select=*&order=plan_date.desc&or=(vehicle_id.eq.' + v.id + ',trailer_id.eq.' + v.id + ')&plan_date=gte.' + RP.from + '&plan_date=lte.' + RP.to);
+      const f = P.faults.filter(x => x.vehicle_id === v.id), w = washInfo(v);
+      return { title: 'Vehicle history: ' + vlabel(v), sub: kindOf(v) + (v.model ? ' · ' + v.model : '') + ' · ' + fitness(v, today).txt + ' · ' + rangeLbl(), hero: v, sections: [
+        { title: 'Documents', cols: ['Document', 'Expires', 'Days left'], rows: expDocs().filter(d => d.asset_id === v.id).map(d => R([null, d.document_type, fmtD(d.expiry_date), d.left < 0 ? 'Expired ' + (-d.left) + 'd' : d.left])) },
+        { title: 'Faults', cols: ['Item', 'Severity', 'Problem', 'Reported', 'Status'], rows: f.map(x => R([null, x.item, x.severity, x.description, fmtD(x.reported_date), x.status + (x.closed_date ? ' ' + fmtD(x.closed_date) : '')])) },
+        { title: 'Breakdowns', cols: ['Date', 'Where', 'What happened', 'Action', 'Status'], rows: (P.bds || []).filter(b => b.vehicle_id === v.id).map(b => R([null, fmtD(b.bd_date), b.location, b.description, b.action_taken, b.status])) },
+        { title: 'Incidents', cols: ['Date', 'What happened', 'Damage', 'Est. cost', 'Action', 'Status'], imgs: true, rows: (P.incs || []).filter(i => i.vehicle_id === v.id).map(i => Object.assign(R([null, fmtD(i.inc_date), i.what_happened, i.description, i.est_cost == null ? '' : i.est_cost, i.action_taken, i.repair_status]), { imgs: Array.isArray(i.photos) ? i.photos : [] })) },
+        { title: 'Document movements', cols: ['Date', 'Document', 'Action', 'Person'], rows: papers().filter(r => r.vehicle_id === v.id).slice(0, 25).map(r => R([null, fmtD(r.log_date), r.doc, r.action, r.person])) },
+        { title: 'Safety equipment', cols: ['Item', 'Present', 'Qty', 'Expiry', 'Checked'], rows: safeRows(v.id).map(x => R([null, x.item, x.present, x.qty == null ? '' : x.qty, x.expiry ? fmtD(x.expiry) : '', fmtD(x.checked_date)])) },
+        { title: 'Washing', cols: ['Every (days)', 'Last washed', 'Next due'], rows: w ? [R([null, w.w.every_days, w.w.last_washed ? fmtD(w.w.last_washed) : 'never', fmtD(w.next)])] : [] },
+        { title: 'Trips and assignments', cols: ['Date', 'Day driver', 'Night driver', 'Work', 'Km', 'Status'], rows: trips.map(a => R([null, fmtD(a.plan_date), dname(a.driver_ds_id), dname(a.driver_ns_id), [a.activity, [a.origin, a.destination].filter(Boolean).join(' \u2192 ')].filter(Boolean).join(': '), a.km == null ? '' : a.km, a.status || 'Planned'])) }] };
+    }
+    throw new Error('Unknown report');
+  }
+  async function runReport(id, mode) {
+    if (loading) return toast('Still loading, try again in a moment.');
+    const r = await buildReport(id);
+    if (mode === 'print') return printReport(r);
+    return excelReport(r);
+  }
+  function printReport(r) {
+    const ph = RP.photos;
+    const tbl = s => {
+      const hasPh = ph && s.rows.some(x => x.vid && veh(x.vid) && veh(x.vid).photo_url), n = s.cols.length + (hasPh ? 1 : 0);
+      return `${s.title ? '<h2>' + esc(s.title) + '</h2>' : ''}<table><thead><tr>${hasPh ? '<th>Photo</th>' : ''}${s.cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${s.rows.length ? s.rows.map(x => { const v = x.vid ? veh(x.vid) : null; return `<tr>${hasPh ? `<td>${v && v.photo_url ? `<img class="ph" src="${esc(v.photo_url)}" alt="">` : ''}</td>` : ''}${x.cells.map(c => `<td>${esc(c)}</td>`).join('')}</tr>${ph && x.imgs && x.imgs.length ? `<tr><td colspan="${n}">${x.imgs.map(u => `<img class="ph2" src="${esc(u)}" alt="">`).join('')}</td></tr>` : ''}`; }).join('') : `<tr><td colspan="${n}">Nothing to report.</td></tr>`}</tbody></table>`;
+    };
+    const hero = r.hero ? `<div class="dp-hero">${ph && r.hero.photo_url ? `<img class="ph3" src="${esc(r.hero.photo_url)}" alt="">` : ''}<div><b>${esc(vlabel(r.hero))}</b><br>${esc(kindOf(r.hero))}${r.hero.model ? '<br>' + esc(r.hero.model) : ''}</div></div>` : '';
+    const root = document.createElement('div'); root.id = 'dpPrint';
+    root.innerHTML = `<h1>${esc(r.title)}</h1><p class="dp-sub">${esc(r.sub || '')}</p>${hero}${r.sections.map(tbl).join('')}<p class="dp-foot">Printed ${esc(new Date().toLocaleString('en-GB'))}</p>`;
+    return printRoot(root);
+  }
+  async function printRoot(root) {
+    document.body.appendChild(root); document.body.classList.add('dp-printing');
+    const imgs = $$('img', root);
+    await Promise.race([Promise.all(imgs.map(i => i.complete ? 1 : new Promise(res => { i.onload = i.onerror = res; }))), new Promise(res => setTimeout(res, 6000))]);
+    const done = () => { document.body.classList.remove('dp-printing'); root.remove(); window.removeEventListener('afterprint', done); };
+    window.addEventListener('afterprint', done); setTimeout(() => window.print(), 50); setTimeout(done, 120000);
+  }
+  async function excelReport(r) {
+    await loadScript('exceljs.min.js');
+    const wb = new ExcelJS.Workbook(), ph = RP.photos; let k = 0;
+    for (const s of r.sections) {
+      if (!s.rows.length && r.sections.length > 1) continue;
+      const nm = ((s.title || r.title).replace(/[\[\]\*\?\/\\:]/g, ' ').slice(0, 28) + (k ? ' ' + (k + 1) : '')).trim() || 'Report'; k++;
+      const ws = wb.addWorksheet(nm), usePh = ph && s.rows.length && s.rows.length <= 60 && s.rows.some(x => x.vid && veh(x.vid) && veh(x.vid).photo_url);
+      const cols = (usePh ? ['Photo'] : []).concat(s.cols).concat(s.imgs ? ['Photos'] : []);
+      styleSheet(ws, r.title, r.sub || '', cols, (usePh ? [14] : []).concat(s.cols.map(() => 20)).concat(s.imgs ? [40] : []));
+      addBody(ws, s.rows.map(x => (usePh ? [''] : []).concat(x.cells).concat(s.imgs ? [(x.imgs || []).join('\n')] : [])));
+      if (usePh) {
+        for (let i = 0; i < s.rows.length; i++) {
+          const v = s.rows[i].vid ? veh(s.rows[i].vid) : null; if (!v || !v.photo_url) continue;
+          try { const resp = await fetch(v.photo_url); const buf = await resp.arrayBuffer(); const im = wb.addImage({ buffer: buf, extension: 'jpeg' }); ws.getRow(5 + i).height = 54; ws.addImage(im, { tl: { col: 0, row: 4 + i }, ext: { width: 70, height: 52 } }); } catch (e) { /* skip photo */ }
+        }
+      }
+    }
+    if (!k) wb.addWorksheet('Report');
+    const buf = await wb.xlsx.writeBuffer();
+    download(r.title.replace(/[^\w ]+/g, '') + ' ' + todayISO() + '.xlsx', new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  }
+
+  /* ---------- wiring ---------- */
+  const prevView = AR.onView, prevAuth = AR.onAuth;
+  AR.onView = view => {
+    if (prevView) prevView(view);
+    if (['home', 'plan', 'faults', 'papers', 'maint', 'incidents', 'fleet', 'reports', 'actions'].includes(view)) { paint(); if ((P.date !== date || !P.at || Date.now() - Date.parse(P.at) > 60000)) loadAll(true); }
+  };
+  AR.onAuth = () => {
+    if (prevAuth) prevAuth();
+    if (true) loadAll(true); else { P = { vehicles: [], drivers: [], plan: [], abs: [], faults: [], checks: [], date: '', at: null }; try { localStorage.removeItem(CK); } catch (e) { /* ignore */ } paint(); }
+  };
+  window.addEventListener('online', () => { if ($('#view-plan').hidden === false || $('#view-faults').hidden === false || $('#view-papers').hidden === false || $('#view-home').hidden === false) loadAll(true); });
+  paint();
+  if ($('#view-home').hidden === false) loadAll(true);
+})();
