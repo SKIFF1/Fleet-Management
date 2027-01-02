@@ -1277,22 +1277,32 @@
   }
 
   /* ---------- Action items: driver issues to work later ---------- */
-  let aTab = 'Open';
+  let aTab = 'Open', aKind = 'All';
+  const isTask = a => a.kind === 'My task';
   function paintActions() {
     const el = $('#view-actions'); if (!el) return;
-    const all = P.acts || [], today = todayISO();
+    const every = P.acts || [], today = todayISO(), all = every.filter(a => aKind === 'All' || (aKind === 'My tasks' ? isTask(a) : !isTask(a)));
     const open = all.filter(a => a.status === 'Open'), prog = all.filter(a => a.status === 'In progress'), done = all.filter(a => a.status === 'Done');
     const late = a => a.status !== 'Done' && a.due_date && a.due_date < today;
     const list = (aTab === 'Open' ? open : aTab === 'In progress' ? prog : aTab === 'Done' ? done.slice(0, 150) : all.slice(0, 300)).slice().sort((a, b) => (a.priority === 'High' ? 0 : 1) - (b.priority === 'High' ? 0 : 1) || (a.due_date || '9') .localeCompare(b.due_date || '9'));
-    el.innerHTML = `${err ? `<div class="fc warnbox"><b>${esc(err)}</b></div>` : ''}<div class="dp-bar"><span class="dp-title"><b>Action items</b> <span class="muted">driver issues and follow-ups</span></span></div>
-      <div class="row"><button class="btn primary" id="aiAdd" type="button">+ Log issue</button><button class="btn" id="aiX" type="button">Excel</button></div>
+    el.innerHTML = `${err ? `<div class="fc warnbox"><b>${esc(err)}</b></div>` : ''}<div class="dp-bar"><span class="dp-title"><b>Action items</b> <span class="muted">driver issues and my own tasks</span></span></div>
+      <div class="row"><button class="btn primary" id="aiTask" type="button">+ My task</button><button class="btn primary" id="aiAdd" type="button">+ Driver issue</button><button class="btn" id="aiX" type="button">Excel</button></div>
+      <div class="chips">${['All', 'Driver issues', 'My tasks'].map(k => `<button type="button" class="chip${aKind === k ? ' on' : ''}" data-ak="${k}">${k}${k === 'My tasks' ? ' (' + every.filter(x => isTask(x) && x.status !== 'Done').length + ' open)' : ''}</button>`).join('')}</div>
       <div class="chips">${[['Open', open.length], ['In progress', prog.length], ['Done', done.length], ['All', all.length]].map(t => `<button type="button" class="chip${aTab === t[0] ? ' on' : ''}" data-at="${t[0]}">${t[0]} (${t[1]})</button>`).join('')}</div>
-      ${list.length ? list.map(a => { const v = veh(a.vehicle_id); return `<div class="fc ${late(a) ? 'warnbox' : ''}"><h4>${esc(a.driver_name || 'No driver')}${v ? ' · ' + esc(vlabel(v)) : ''} ${chip(a.priority, a.priority === 'High' ? 'bad' : a.priority === 'Low' ? 'mute' : 'info')} ${chip(a.status, a.status === 'Done' ? 'ok' : a.status === 'In progress' ? 'warn' : 'bad')}${late(a) ? ' ' + chip('Overdue', 'bad') : ''}</h4>
-        <div>${esc(a.issue)}</div><div class="muted">Logged ${esc(fmtD(a.created_date))}${a.due_date ? ' · Due ' + esc(fmtD(a.due_date)) : ''}${a.status !== 'Done' ? ' · ' + (-dIn(a.created_date)) + ' days open' : ''}</div>
+      ${list.length ? list.map(a => { const v = veh(a.vehicle_id); return `<div class="fc ${late(a) ? 'warnbox' : ''}"><h4>${isTask(a) ? esc(a.issue) + ' ' + chip(a.category || 'My task', 'info') : esc(a.driver_name || 'No driver')}${v ? ' · ' + esc(vlabel(v)) : ''} ${chip(a.priority, a.priority === 'High' ? 'bad' : a.priority === 'Low' ? 'mute' : 'info')} ${chip(a.status, a.status === 'Done' ? 'ok' : a.status === 'In progress' ? 'warn' : 'bad')}${late(a) ? ' ' + chip('Overdue', 'bad') : ''}</h4>
+        ${isTask(a) ? '' : `<div>${esc(a.issue)}</div>`}<div class="muted">Logged ${esc(fmtD(a.created_date))}${a.due_date ? ' · Due ' + esc(fmtD(a.due_date)) : ''}${a.status !== 'Done' ? ' · ' + (-dIn(a.created_date)) + ' days open' : ''}</div>
+        ${(a.updates || []).length ? `<div class="ai-up">${(a.updates || []).slice(-4).map(u => `<div><span class="muted">${esc(fmtD(u.d))}</span> ${esc(u.t)}</div>`).join('')}</div>` : ''}
         ${a.resolution ? `<div><b>Outcome:</b> ${esc(a.resolution)}${a.done_date ? ' <span class="muted">(' + esc(fmtD(a.done_date)) + ')</span>' : ''}</div>` : ''}
-        <div class="row">${a.status === 'Open' ? `<button class="btn" data-as="${a.id}" data-to="In progress" type="button">Start</button>` : ''}${a.status !== 'Done' ? `<button class="btn primary" data-as="${a.id}" data-to="Done" type="button">Done</button>` : `<button class="btn" data-as="${a.id}" data-to="Open" type="button">Reopen</button>`}<button class="btn" data-ae="${a.id}" type="button">Edit</button></div></div>`; }).join('') : '<p class="muted">Nothing here.</p>'}`;
+        <div class="row">${a.status === 'Open' ? `<button class="btn" data-as="${a.id}" data-to="In progress" type="button">Start</button>` : ''}${a.status !== 'Done' ? `<button class="btn primary" data-as="${a.id}" data-to="Done" type="button">Done</button>` : `<button class="btn" data-as="${a.id}" data-to="Open" type="button">Reopen</button>`}<button class="btn" data-au="${a.id}" type="button">Add update</button><button class="btn" data-ae="${a.id}" type="button">Edit</button></div></div>`; }).join('') : '<p class="muted">Nothing here.</p>'}`;
     $$('[data-at]', el).forEach(b => b.onclick = () => { aTab = b.dataset.at; paintActions(); });
+    $$('[data-ak]', el).forEach(b => b.onclick = () => { aKind = b.dataset.ak; paintActions(); });
     $('#aiAdd').onclick = () => openAction(null);
+    $('#aiTask').onclick = () => openAction(null, 'My task');
+    $$('[data-au]', el).forEach(b => b.onclick = () => act(async () => {
+      const a = every.find(x => x.id === +b.dataset.au); const t = prompt('Progress update', ''); if (!t || !t.trim()) return;
+      await api('PATCH', 'action_items?id=eq.' + a.id, { updates: (a.updates || []).concat([{ d: todayISO(), t: t.trim(), by: who() }]) });
+      await loadAll(true);
+    }, 'Update added'));
     $('#aiX').onclick = () => act(excelActions);
     $$('[data-ae]', el).forEach(b => b.onclick = () => openAction((P.acts || []).find(x => x.id === +b.dataset.ae)));
     $$('[data-as]', el).forEach(b => b.onclick = () => act(async () => {
@@ -1302,12 +1312,13 @@
       await loadAll(true);
     }));
   }
-  function openAction(a0) {
-    const a = a0 || { created_date: todayISO(), priority: 'Normal', status: 'Open' };
-    openModal(`<h3>${a0 ? 'Edit action item' : 'Log driver issue'}</h3><div class="grid">
-      <label>Driver<input id="aiDrv" list="aiDrvL" value="${esc(a.driver_name || '')}"><datalist id="aiDrvL">${P.drivers.map(x => `<option value="${esc(x.name)}">`).join('')}</datalist></label>
+  function openAction(a0, kind0) {
+    const a = a0 || { created_date: todayISO(), priority: 'Normal', status: 'Open' }, tk = a0 ? isTask(a0) : kind0 === 'My task';
+    const cats = [...new Set((P.acts || []).map(x => x.category).filter(Boolean).concat(['Fleet', 'Safety and OHS', 'Reports', 'Admin', 'Drivers', 'Workshop']))];
+    openModal(`<h3>${a0 ? 'Edit action item' : tk ? 'New task for me' : 'Log driver issue'}</h3><div class="grid">
+      ${tk ? `<label>Area<input id="aiCat" list="aiCatL" value="${esc(a.category || '')}" placeholder="Fleet, Safety, Reports"><datalist id="aiCatL">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>` : `<label>Driver<input id="aiDrv" list="aiDrvL" value="${esc(a.driver_name || '')}"><datalist id="aiDrvL">${P.drivers.map(x => `<option value="${esc(x.name)}">`).join('')}</datalist></label>`}
       <label>Vehicle (optional)<select id="aiVeh">${vehOptions(a.vehicle_id || '', ['Horse', 'Rigid', 'Truck', 'Light vehicle', 'Trailer'], true)}</select></label>
-      <label class="span2">Issue<input id="aiIssue" value="${esc(a.issue || '')}" placeholder="What the driver reported or asked for"></label>
+      <label class="span2">${tk ? 'Task' : 'Issue'}<input id="aiIssue" value="${esc(a.issue || '')}" placeholder="${tk ? 'What I must do or follow up' : 'What the driver reported or asked for'}"></label>
       <label>Priority<select id="aiPri">${['Low', 'Normal', 'High'].map(p => `<option${a.priority === p ? ' selected' : ''}>${p}</option>`).join('')}</select></label>
       <label>Do by<input id="aiDue" type="date" value="${esc(a.due_date || '')}"></label>
       ${a0 ? `<label class="span2">Outcome / notes<input id="aiRes" value="${esc(a.resolution || '')}"></label>` : ''}</div>
@@ -1316,7 +1327,7 @@
     if (a0) $('#aiDel').onclick = () => { if (!confirm('Delete this item?')) return; act(async () => { await api('DELETE', 'action_items?id=eq.' + a0.id); closeModal(); await loadAll(true); }); };
     $('#aiOk').onclick = () => act(async () => {
       const issue = $('#aiIssue').value.trim(); if (!issue) throw new Error('Write the issue');
-      const body = { driver_name: $('#aiDrv').value.trim(), vehicle_id: $('#aiVeh').value || null, issue, priority: $('#aiPri').value, due_date: $('#aiDue').value || null };
+      const body = { driver_name: tk ? '' : $('#aiDrv').value.trim(), category: tk ? $('#aiCat').value.trim() : (a.category || ''), kind: tk ? 'My task' : 'Driver', vehicle_id: $('#aiVeh').value || null, issue, priority: $('#aiPri').value, due_date: $('#aiDue').value || null };
       if (a0) { body.resolution = ($('#aiRes').value || '').trim(); await api('PATCH', 'action_items?id=eq.' + a0.id, body); } else await api('POST', 'action_items', Object.assign(body, { created_date: todayISO(), created_by: who() }));
       closeModal(); await loadAll(true);
     }, 'Saved');
@@ -1324,8 +1335,8 @@
   async function excelActions() {
     await loadScript('exceljs.min.js');
     const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Action items');
-    styleSheet(ws, 'Action items', 'Printed ' + new Date().toLocaleDateString('en-GB'), ['Logged', 'Driver', 'Vehicle', 'Issue', 'Priority', 'Status', 'Do by', 'Done', 'Outcome'], [12, 18, 20, 44, 10, 12, 12, 12, 36]);
-    addBody(ws, (P.acts || []).map(a => [a.created_date, a.driver_name, a.vehicle_id ? vlabel(veh(a.vehicle_id)) : '', a.issue, a.priority, a.status, a.due_date || '', a.done_date || '', a.resolution]));
+    styleSheet(ws, 'Action items', 'Printed ' + new Date().toLocaleDateString('en-GB'), ['Logged', 'Type', 'Area', 'Driver', 'Vehicle', 'Issue or task', 'Priority', 'Status', 'Do by', 'Done', 'Updates', 'Outcome'], [12, 12, 16, 18, 20, 44, 10, 12, 12, 12, 44, 36]);
+    addBody(ws, (P.acts || []).map(a => [a.created_date, a.kind === 'My task' ? 'My task' : 'Driver issue', a.category || '', a.driver_name, a.vehicle_id ? vlabel(veh(a.vehicle_id)) : '', a.issue, a.priority, a.status, a.due_date || '', a.done_date || '', (a.updates || []).map(u => fmtD(u.d) + ': ' + u.t).join('\n'), a.resolution]));
     const buf = await wb.xlsx.writeBuffer();
     download('Action items ' + todayISO() + '.xlsx', new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   }
@@ -1547,7 +1558,7 @@
       const ks = Object.keys(days).sort().reverse(), tot = ks.reduce((t, k) => { Object.keys(days[k]).forEach(x => { t[x] = (t[x] || 0) + days[k][x]; }); return t; }, {});
       return { title: 'Work summary', sub: rangeLbl() + ' · counted from the activity log', sections: [{ cols: ['Date', 'Daily checks', 'Faults logged', 'Faults closed', 'Trips planned', 'Trips confirmed', 'Issues logged', 'Issues resolved', 'Documents', 'Breakdowns', 'Incidents', 'Assets seen or photographed', 'All actions'], rows: ks.map(k => { const o = days[k]; return R([null, fmtD(k), o.chk, o.fl, o.flc, o.pl, o.cf, o.ai, o.aid, o.doc, o.bd, o.inc, o.ph, o.tot]); }).concat(ks.length ? [R([null, 'TOTAL', tot.chk, tot.fl, tot.flc, tot.pl, tot.cf, tot.ai, tot.aid, tot.doc, tot.bd, tot.inc, tot.ph, tot.tot])] : []) }] };
     }
-    if (id === 'actions') return { title: 'Action items', sub: 'Logged ' + rangeLbl(), sections: [{ cols: ['Logged', 'Driver', 'Vehicle', 'Issue', 'Priority', 'Status', 'Do by', 'Done', 'Outcome'], rows: (P.acts || []).filter(a => inRange(a.created_date)).map(a => R([a.vehicle_id, fmtD(a.created_date), a.driver_name, a.vehicle_id ? vlabel(veh(a.vehicle_id)) : '', a.issue, a.priority, a.status, a.due_date ? fmtD(a.due_date) : '', a.done_date ? fmtD(a.done_date) : '', a.resolution])) }] };
+    if (id === 'actions') return { title: 'Action items', sub: 'Logged ' + rangeLbl(), sections: [{ cols: ['Logged', 'Type', 'Area or driver', 'Vehicle', 'Issue or task', 'Priority', 'Status', 'Do by', 'Done', 'Updates', 'Outcome'], rows: (P.acts || []).filter(a => inRange(a.created_date)).map(a => R([a.vehicle_id, fmtD(a.created_date), a.kind === 'My task' ? 'My task' : 'Driver issue', a.kind === 'My task' ? a.category : a.driver_name, a.vehicle_id ? vlabel(veh(a.vehicle_id)) : '', a.issue, a.priority, a.status, a.due_date ? fmtD(a.due_date) : '', a.done_date ? fmtD(a.done_date) : '', (a.updates || []).map(u => fmtD(u.d) + ': ' + u.t).join(' / '), a.resolution])) }] };
     if (id === 'pack') {
       const inR = d => d && d >= RP.from && d <= RP.to, vs = vsorted(), ed = expDocs();
       const rep = P.faults.filter(x => x.status !== 'Open' && inR(x.closed_date)), bdR = (P.bds || []).filter(b => inR(b.bd_date)), inc = (P.incs || []).filter(i => inR(i.inc_date));

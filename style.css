@@ -782,3 +782,4 @@ body:has(#modal:not([hidden])), body:has(#menuSheet:not([hidden])) { overflow: h
 /* sidebar scrolls when the screen is short */
 @media (min-width: 1000px) { .tabs { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-bottom: 24px; scrollbar-width: thin; } }
 .dp-abtns .btn:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.ai-up { margin: 4px 0; padding: 6px 8px; border-left: 3px solid #19a7e8; background: #f4f8fd; font-size: 13px; } .ai-up div { margin: 2px 0; }
