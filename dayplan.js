@@ -518,7 +518,8 @@
       <label class="span2">What is wrong<input id="lDesc" value="${esc(a.description || '')}" placeholder="Describe the problem"></label>
       <label>Cause<select id="lCause">${['Mechanical', 'Human error', 'Accident'].map(o => `<option${a.cause === o ? ' selected' : ''}>${o}</option>`).join('')}</select></label>
       <label>Date<input id="lDate" type="date" value="${esc(a.reported_date || todayISO())}"></label>
-      <label>Accountable (who is responsible)<input id="lAcc" list="lAccL" value="${esc(a.accountable || '')}" placeholder="Driver or person"><datalist id="lAccL">${P.drivers.map(d => `<option value="${esc(d.name)}">`).join('')}</datalist></label>
+      <label>Accountable (who is responsible)<input id="lAcc" list="lAccL" value="${esc(a.accountable || '')}" placeholder="Type any name: driver, mechanic, supplier" autocomplete="off"><datalist id="lAccL">${[...new Set(P.drivers.map(d => d.name).concat(P.faults.map(x => x.accountable)).filter(Boolean))].map(n => `<option value="${esc(n)}">`).join('')}</datalist></label>
+      <label>Reported by<input id="lBy" value="${esc(a.reported_by || who())}" placeholder="Name of who found it"></label>
       <label>Do by<input id="lDue" type="date" value="${esc(a.due_date || '')}"></label>
       <label class="span2">Action taken or planned<input id="lAct" value="${esc(a.action || '')}" placeholder="Sent to workshop, parts ordered, driver warned"></label></div>
       <div class="muted">Major means the vehicle must not go out until it is fixed. Human error or accident? Save and report incident opens the incident form with this filled in.</div>
@@ -528,11 +529,11 @@
     const save = goInc => {
       const vid = $('#lVeh').value, item = $('#lItem').value.trim(), desc = $('#lDesc').value.trim();
       if (!vid) return toast('Choose a vehicle'); if (!item && !desc) return toast('Say what is wrong');
-      const body = { vehicle_id: vid, item, description: desc, severity: $('#lSev').value, reported_date: $('#lDate').value || todayISO(), cause: $('#lCause').value, accountable: $('#lAcc').value.replace(/\s+/g, ' ').trim(), due_date: $('#lDue').value || null, action: $('#lAct').value.trim() };
+      const body = { vehicle_id: vid, item, description: desc, severity: $('#lSev').value, reported_date: $('#lDate').value || todayISO(), cause: $('#lCause').value, accountable: $('#lAcc').value.replace(/\s+/g, ' ').trim(), reported_by: $('#lBy').value.replace(/\s+/g, ' ').trim(), due_date: $('#lDue').value || null, action: $('#lAct').value.trim() };
       act(async () => {
         let fid = f ? f.id : null;
         if (f) await api('PATCH', 'vehicle_faults?id=eq.' + f.id, body);
-        else { const r = await api('POST', 'vehicle_faults', Object.assign(body, { reported_by: who() })); fid = Array.isArray(r) ? r[0].id : r.id; }
+        else { const r = await api('POST', 'vehicle_faults', Object.assign(body, { reported_by: body.reported_by || who() })); fid = Array.isArray(r) ? r[0].id : r.id; }
         closeModal(); await loadAll(true);
         if (goInc) { const inc = f && f.incident_id ? (P.incs || []).find(x => x.id === f.incident_id) : null; openIncident(inc || null, { fault_id: fid, vehicle_id: vid, driver_name: body.accountable, what_happened: [item, desc].filter(Boolean).join(': '), kind: 'Asset damaged' }); }
       }, 'Fault saved');
@@ -1426,7 +1427,8 @@
         <div class="dp-ainfo"><b>${esc(vlabel(v))}</b><div class="muted dp-sub1">${esc(kindOf(v))}${v.model ? ' \u00b7 ' + esc(v.model) : ''}</div><div class="dp-achips">${fitChip(f)}${uns.has(v.id) ? chip('Not seen', 'warn') : ''}${safeChip(safeState(v))}</div>
         <select data-st="${v.id}" aria-label="Status">${STATUSES.map(o => `<option${v.status === o ? ' selected' : ''}>${o}</option>`).join('')}</select>
         <div class="muted dp-sub1">Last seen: ${esc(seenTxt(lastSeen(v)))}</div>
-        <div class="dp-abtns"><label class="btn dp-snap">&#128247; Take<input type="file" accept="image/*" capture="environment" data-snap="${v.id}" hidden></label><label class="btn dp-snap">&#128193; Upload<input type="file" accept="image/*" data-snap="${v.id}" hidden></label><button class="btn dp-snap" data-seen="${v.id}" type="button">Seen today</button><button class="btn dp-snap" data-safe="${v.id}" type="button">Safety kit</button></div></div></div>`; }).join('') || '<p class="muted">No vehicles.</p>'}</div>`;
+        <div class="dp-abtns"><label class="btn dp-snap">&#128247; Take<input type="file" accept="image/*" capture="environment" data-snap="${v.id}" hidden></label><label class="btn dp-snap">&#128193; Upload<input type="file" accept="image/*" data-snap="${v.id}" hidden></label><button class="btn dp-snap" data-seen="${v.id}" type="button">Seen today</button><button class="btn dp-snap" data-safe="${v.id}" type="button">Safety kit</button><button class="btn dp-snap" data-vrep="${v.id}" type="button">Send report</button></div></div></div>`; }).join('') || '<p class="muted">No vehicles.</p>'}</div>`;
+    $$('[data-vrep]', el).forEach(b => b.onclick = () => { RP.vid = b.dataset.vrep; act(() => openSend('hist')); });
     $$('[data-fk]', el).forEach(b => b.onclick = () => { flK = b.dataset.fk; paintFleet(); });
     const fre = $('#flRe'); if (fre) fre.onclick = () => loadAll(false);
     const sq = $('#flQ'); sq.oninput = e => { flQ = e.target.value; const p = e.target.selectionStart; paintFleet(); const n = $('#flQ'); n.focus(); n.setSelectionRange(p, p); };
@@ -1468,7 +1470,8 @@
     ['evidence', 'Work summary (evidence)', 'Per day: checks, faults, trips, documents, photos, breakdowns, incidents'],
     ['activity', 'Activity log (evidence)', 'Every action with date, time and who did it. Cannot be edited or deleted'],
     ['actions', 'Action items', 'Driver issues logged in the period: status, who, outcome'],
-    ['hist', 'Vehicle history', 'Everything on one vehicle (choose the vehicle)']
+    ['pack', 'Consolidated fleet report', 'Per vehicle summary, open faults, repairs done, breakdowns and incidents for the period'],
+    ['hist', 'Vehicle history', 'Everything on one vehicle: faults, repairs, breakdowns, incidents (choose the vehicle)']
   ];
   const NEED = { fleet: '', health: '', faults: '', docs: 'days', docsout: 'range', plan: 'date', log: 'range', drivers: 'range', absence: 'range', checks: 'range', wash: '', hand: 'range', wlog: 'range', bd: 'range', inc: 'range', hist: 'vid range' };
   function paintReports() {
@@ -1479,11 +1482,12 @@
       <label>Day (daily plan)<input id="rD" type="date" value="${RP.date}"></label><label>Expiry within (days)<input id="rDa" type="number" min="0" value="${RP.days}"></label><label>Not seen for (days)<input id="rSe" type="number" min="1" value="${RP.seen}"></label>
       <label class="span2">Vehicle (history report)<select id="rV">${vehOptions(RP.vid, ['Horse', 'Rigid', 'Truck', 'Light vehicle', 'Trailer'])}</select></label>
       <label class="span2"><span><input id="rP" type="checkbox"${RP.photos ? ' checked' : ''}> Include asset photos</span></label></div></div>
-      ${RPT.map(r => `<div class="fc dp-rpt"><div><b>${esc(r[1])}</b><div class="muted">${esc(r[2])}</div></div><div class="row"><button class="btn primary" data-rp="${r[0]}" type="button">Print / PDF</button><button class="btn" data-rx="${r[0]}" type="button">Excel</button></div></div>`).join('')}`;
+      ${RPT.map(r => `<div class="fc dp-rpt"><div><b>${esc(r[1])}</b><div class="muted">${esc(r[2])}</div></div><div class="row"><button class="btn primary" data-rp="${r[0]}" type="button">Print / PDF</button><button class="btn" data-rx="${r[0]}" type="button">Excel</button><button class="btn" data-rs="${r[0]}" type="button">Send</button></div></div>`).join('')}`;
     const rd = () => { RP.from = $('#rF').value || RP.from; RP.to = $('#rT').value || RP.to; RP.date = $('#rD').value || RP.date; RP.days = +$('#rDa').value || 0; RP.seen = +$('#rSe').value || 14; RP.vid = $('#rV').value; RP.photos = $('#rP').checked; };
     ['#rF', '#rT', '#rD', '#rDa', '#rSe', '#rV', '#rP'].forEach(s => $(s).onchange = rd);
     $$('[data-rp]', el).forEach(b => b.onclick = () => { rd(); act(() => runReport(b.dataset.rp, 'print')); });
     $$('[data-rx]', el).forEach(b => b.onclick = () => { rd(); act(() => runReport(b.dataset.rx, 'excel')); });
+    $$('[data-rs]', el).forEach(b => b.onclick = () => { rd(); act(() => openSend(b.dataset.rs)); });
     if (keep && $('#' + keep)) $('#' + keep).focus();
   }
   const dname = id => { const d = drv(id); return d ? d.name : ''; };
@@ -1544,13 +1548,26 @@
       return { title: 'Work summary', sub: rangeLbl() + ' · counted from the activity log', sections: [{ cols: ['Date', 'Daily checks', 'Faults logged', 'Faults closed', 'Trips planned', 'Trips confirmed', 'Issues logged', 'Issues resolved', 'Documents', 'Breakdowns', 'Incidents', 'Assets seen or photographed', 'All actions'], rows: ks.map(k => { const o = days[k]; return R([null, fmtD(k), o.chk, o.fl, o.flc, o.pl, o.cf, o.ai, o.aid, o.doc, o.bd, o.inc, o.ph, o.tot]); }).concat(ks.length ? [R([null, 'TOTAL', tot.chk, tot.fl, tot.flc, tot.pl, tot.cf, tot.ai, tot.aid, tot.doc, tot.bd, tot.inc, tot.ph, tot.tot])] : []) }] };
     }
     if (id === 'actions') return { title: 'Action items', sub: 'Logged ' + rangeLbl(), sections: [{ cols: ['Logged', 'Driver', 'Vehicle', 'Issue', 'Priority', 'Status', 'Do by', 'Done', 'Outcome'], rows: (P.acts || []).filter(a => inRange(a.created_date)).map(a => R([a.vehicle_id, fmtD(a.created_date), a.driver_name, a.vehicle_id ? vlabel(veh(a.vehicle_id)) : '', a.issue, a.priority, a.status, a.due_date ? fmtD(a.due_date) : '', a.done_date ? fmtD(a.done_date) : '', a.resolution])) }] };
+    if (id === 'pack') {
+      const inR = d => d && d >= RP.from && d <= RP.to, vs = vsorted(), ed = expDocs();
+      const rep = P.faults.filter(x => x.status !== 'Open' && inR(x.closed_date)), bdR = (P.bds || []).filter(b => inR(b.bd_date)), inc = (P.incs || []).filter(i => inR(i.inc_date));
+      const vl = id => { const v = veh(id); return v ? vlabel(v) : ''; };
+      return { title: 'Consolidated fleet report', sub: rangeLbl() + ' · open items as at ' + longDate(today), sections: [
+        { title: 'Summary per vehicle', cols: ['Vehicle', 'Type', 'Status today', 'Open faults', 'Repairs done', 'Breakdowns', 'Incidents', 'Documents due'], rows: vs.map(v => R([v.id, vlabel(v), kindOf(v), fitness(v, today).txt, openFaults(v.id).length, rep.filter(x => x.vehicle_id === v.id).length, bdR.filter(x => x.vehicle_id === v.id).length, inc.filter(x => x.vehicle_id === v.id).length, ed.filter(d => d.asset_id === v.id && d.left <= RP.days).length])) },
+        { title: 'Open faults', cols: ['Vehicle', 'Item', 'Severity', 'Problem', 'Cause', 'Accountable', 'Action', 'Do by', 'Reported'], rows: P.faults.filter(f => f.status === 'Open' && veh(f.vehicle_id)).sort((a, b) => vl(a.vehicle_id).localeCompare(vl(b.vehicle_id), undefined, { numeric: true })).map(x => R([x.vehicle_id, vl(x.vehicle_id), x.item, x.severity, x.description, x.cause, x.accountable, x.action, fmtD(x.due_date), fmtD(x.reported_date)])) },
+        { title: 'Repairs done in the period', cols: ['Vehicle', 'Item', 'Problem', 'Accountable', 'Repair or action', 'Reported', 'Closed'], rows: rep.map(x => R([x.vehicle_id, vl(x.vehicle_id), x.item, x.description, x.accountable, x.closed_note || x.action, fmtD(x.reported_date), fmtD(x.closed_date)])) },
+        { title: 'Breakdowns', cols: ['Vehicle', 'Date', 'Where', 'What happened', 'Action', 'Status'], rows: bdR.map(b => R([b.vehicle_id, vl(b.vehicle_id), fmtD(b.bd_date), b.location, b.description, b.action_taken, b.status])) },
+        { title: 'Incidents and damage', cols: ['Vehicle', 'Date', 'What happened', 'Damage', 'Est. cost', 'Action', 'Status'], imgs: true, rows: inc.map(i => Object.assign(R([i.vehicle_id, vl(i.vehicle_id), fmtD(i.inc_date), i.what_happened, i.description, i.est_cost == null ? '' : i.est_cost, i.action_taken, i.repair_status]), { imgs: Array.isArray(i.photos) ? i.photos : [] })) }
+      ] };
+    }
     if (id === 'hist') {
       const v = veh(RP.vid); if (!v) throw new Error('Choose a vehicle in the report options');
       const trips = await get('day_plan?select=*&order=plan_date.desc&or=(vehicle_id.eq.' + v.id + ',trailer_id.eq.' + v.id + ')&plan_date=gte.' + RP.from + '&plan_date=lte.' + RP.to);
       const f = P.faults.filter(x => x.vehicle_id === v.id), w = washInfo(v);
       return { title: 'Vehicle history: ' + vlabel(v), sub: kindOf(v) + (v.model ? ' · ' + v.model : '') + ' · ' + fitness(v, today).txt + ' · ' + rangeLbl(), hero: v, sections: [
         { title: 'Documents', cols: ['Document', 'Expires', 'Days left'], rows: expDocs().filter(d => d.asset_id === v.id).map(d => R([null, d.document_type, fmtD(d.expiry_date), d.left < 0 ? 'Expired ' + (-d.left) + 'd' : d.left])) },
-        { title: 'Faults', cols: ['Item', 'Severity', 'Problem', 'Cause', 'Accountable', 'Action', 'Reported', 'Status'], rows: f.map(x => R([null, x.item, x.severity, x.description, x.cause, x.accountable, x.action, fmtD(x.reported_date), x.status + (x.closed_date ? ' ' + fmtD(x.closed_date) : '')])) },
+        { title: 'Open faults', cols: ['Item', 'Severity', 'Problem', 'Cause', 'Accountable', 'Action', 'Reported', 'Status'], rows: f.filter(x => x.status === 'Open').map(x => R([null, x.item, x.severity, x.description, x.cause, x.accountable, x.action, fmtD(x.reported_date), 'Open' + (x.due_date ? ', do by ' + fmtD(x.due_date) : '')])) },
+        { title: 'Repairs done (closed faults)', cols: ['Item', 'Severity', 'Problem', 'Accountable', 'Repair or action', 'Reported', 'Closed'], rows: f.filter(x => x.status !== 'Open').map(x => R([null, x.item, x.severity, x.description, x.accountable, x.closed_note || x.action, fmtD(x.reported_date), fmtD(x.closed_date)])) },
         { title: 'Breakdowns', cols: ['Date', 'Where', 'What happened', 'Action', 'Status'], rows: (P.bds || []).filter(b => b.vehicle_id === v.id).map(b => R([null, fmtD(b.bd_date), b.location, b.description, b.action_taken, b.status])) },
         { title: 'Incidents', cols: ['Date', 'What happened', 'Damage', 'Est. cost', 'Action', 'Status'], imgs: true, rows: (P.incs || []).filter(i => i.vehicle_id === v.id).map(i => Object.assign(R([null, fmtD(i.inc_date), i.what_happened, i.description, i.est_cost == null ? '' : i.est_cost, i.action_taken, i.repair_status]), { imgs: Array.isArray(i.photos) ? i.photos : [] })) },
         { title: 'Document movements', cols: ['Date', 'Document', 'Action', 'Person'], rows: papers().filter(r => r.vehicle_id === v.id).slice(0, 25).map(r => R([null, fmtD(r.log_date), r.doc, r.action, r.person])) },
@@ -1565,6 +1582,53 @@
     const r = await buildReport(id);
     if (mode === 'print') return printReport(r);
     return excelReport(r);
+  }
+  /* ---- send a report: organised message, email, or the Excel file ---- */
+  function reportText(r, max) {
+    const L = ['*' + r.title.toUpperCase() + '*', r.sub || '', 'Sent ' + new Date().toLocaleString('en-GB'), ''];
+    r.sections.forEach(s => {
+      if (!s.rows.length && r.sections.length > 1) return;
+      L.push('*' + (s.title || r.title) + '*' + (s.rows.length ? ' (' + s.rows.length + ')' : ''));
+      if (!s.rows.length) L.push('None.');
+      s.rows.slice(0, 40).forEach(x => {
+        const parts = x.cells.map((c, i) => [s.cols[i], c]).filter(p => p[1] !== '' && p[1] != null && p[1] !== false);
+        if (!parts.length) return; const [first, ...rest] = parts;
+        L.push('\u2022 *' + first[1] + '*' + (rest.length ? ' \u2014 ' + rest.map(p => p[0] + ': ' + p[1]).join(' | ') : ''));
+      });
+      if (s.rows.length > 40) L.push('+' + (s.rows.length - 40) + ' more. Full list in the Excel file.');
+      L.push('');
+    });
+    let t = L.join('\n').trim();
+    if (max && t.length > max) t = t.slice(0, max).replace(/\n[^\n]*$/, '') + '\n...\n(Shortened. Send the Excel file for the full report.)';
+    return t;
+  }
+  async function openSend(id) {
+    if (loading) return toast('Still loading, try again in a moment.');
+    const r = await buildReport(id), text = reportText(r), subj = r.title + ' ' + todayISO();
+    let file = null, fail = '';
+    openModal(`<h3>Send: ${esc(r.title)}</h3><div class="muted">${esc(r.sub || '')}</div>
+      <label>Email to (optional)<input id="snTo" type="email" placeholder="name@company.com" value="${esc(localStorage.getItem('dp.mailto') || '')}"></label>
+      <div class="row"><button class="btn primary" id="snWa" type="button">WhatsApp message</button><button class="btn primary" id="snMail" type="button">Email</button></div>
+      <div class="row"><button class="btn" id="snX" type="button" disabled>Preparing Excel...</button><button class="btn" id="snCp" type="button">Copy message</button><button class="btn" id="snNo" type="button">Close</button></div>
+      <div class="muted">Email opens your mail app with the summary. Use Share Excel on a phone to attach the full Excel in Gmail, WhatsApp or any app. On a computer the Excel downloads for you to attach.</div>`);
+    $('#snNo').onclick = closeModal;
+    const xb = $('#snX');
+    excelBuild(r).then(f => { file = f; xb.disabled = false; xb.textContent = navigator.canShare ? 'Share Excel file' : 'Download Excel'; }, e => { fail = e.message || String(e); xb.textContent = 'Excel failed'; });
+    const shareX = async () => {
+      if (!file) return toast(fail || 'Excel is still preparing.');
+      const f = new File([file.blob], file.name, { type: file.blob.type });
+      if (navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f], title: subj, text: reportText(r, 900) }); return true; } catch (e) { if (e && e.name === 'AbortError') return true; } }
+      download(file.name, file.blob); return false;
+    };
+    xb.onclick = shareX;
+    $('#snWa').onclick = () => window.open('https://wa.me/?text=' + encodeURIComponent(reportText(r, 6000)), '_blank');
+    $('#snCp').onclick = () => (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => toast('Message copied'), () => toast('Could not copy'));
+    $('#snMail').onclick = async () => {
+      const to = $('#snTo').value.trim(); try { if (to) localStorage.setItem('dp.mailto', to); } catch (e) { /* ignore */ }
+      if (file && navigator.canShare && navigator.canShare({ files: [new File([file.blob], file.name, { type: file.blob.type })] })) { await shareX(); return; }
+      if (file) download(file.name, file.blob);
+      location.href = 'mailto:' + encodeURIComponent(to) + '?subject=' + encodeURIComponent(subj) + '&body=' + encodeURIComponent(reportText(r, 1500) + (file ? '\n\nAttach the downloaded file: ' + file.name : ''));
+    };
   }
   function printReport(r) {
     const ph = RP.photos;
@@ -1584,7 +1648,7 @@
     const done = () => { document.body.classList.remove('dp-printing'); root.remove(); window.removeEventListener('afterprint', done); };
     window.addEventListener('afterprint', done); setTimeout(() => window.print(), 50); setTimeout(done, 120000);
   }
-  async function excelReport(r) {
+  async function excelBuild(r) {
     await loadScript('exceljs.min.js');
     const wb = new ExcelJS.Workbook(), ph = RP.photos; let k = 0;
     for (const s of r.sections) {
@@ -1603,8 +1667,9 @@
     }
     if (!k) wb.addWorksheet('Report');
     const buf = await wb.xlsx.writeBuffer();
-    download(r.title.replace(/[^\w ]+/g, '') + ' ' + todayISO() + '.xlsx', new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    return { name: r.title.replace(/[^\w ]+/g, '') + ' ' + todayISO() + '.xlsx', blob: new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }) };
   }
+  async function excelReport(r) { const f = await excelBuild(r); download(f.name, f.blob); }
 
 
   /* ---------- schedule: several days at once (rotation, planned trips, standby) ---------- */

@@ -49,3 +49,9 @@ The Plan, Faults and Papers screens use the **fleet-manager-pro** Supabase proje
 - By vehicle and By driver grids. Click a Standby cell to plan that vehicle for that day. Driver grid sets off, sick, absent or leave per day and shows days worked in the last 14 days.
 - Copy a day to other days with driver rotation (days that already have a plan are never touched). Fill empty day drivers picks the least-worked free driver, shown for approval first.
 - New work type **Reserved** (vehicle held for an operation). The daily WhatsApp text, copy and print now list: Who goes where, Reserved vehicles, Standby vehicles and drivers, and Off, Sick, Leave, Absent by name.
+
+## Send reports (2 Jan 2027)
+- Every report on the Report centre has a **Send** button: WhatsApp message (organised text), Email (mail app, or the phone share sheet with the Excel attached), Share or download the Excel, Copy message.
+- New **Consolidated fleet report**: per vehicle summary, open faults, repairs done, breakdowns and incidents for the period.
+- Each Fleet tile has **Send report**: that vehicle's history with open faults and repairs done.
+- Fault form: Accountable takes any typed name (past names are suggested) and Reported by can be changed.
