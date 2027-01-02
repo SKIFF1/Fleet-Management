@@ -989,7 +989,7 @@
     styleSheet(wp, 'People', sub, ['Driver', 'Status', 'Assigned'], [24, 14, 60]);
     addBody(wp, people.sort((a, b) => (a.status === 'Available') - (b.status === 'Available') || a.name.localeCompare(b.name)).map(p => [p.name, p.status, p.assigned]));
     const wf = wb.addWorksheet('Open faults');
-    styleSheet(wf, 'Open faults', sub, ['Vehicle', 'Type', 'Item', 'Severity', 'Problem', 'Reported', 'By'], [16, 14, 22, 10, 44, 12, 14]);
+    styleSheet(wf, 'Open faults', sub, ['Vehicle', 'Type', 'Item', 'Severity', 'Problem', 'Cause', 'Accountable', 'Action', 'Do by', 'Incident', 'Reported', 'Reported by'], [16, 14, 22, 10, 44, 14, 18, 34, 12, 10, 12, 16]);
     addBody(wf, faults.map(f => { const v = veh(f.vehicle_id); return [vlabel(v), v ? kindOf(v) : '', f.item, f.severity, f.description, f.cause, f.accountable, f.action, f.due_date, f.incident_id ? '#' + f.incident_id : '', f.reported_date, f.reported_by]; }));
     const buf = await wb.xlsx.writeBuffer();
     download(`Day plan ${date}.xlsx`, new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
@@ -998,7 +998,7 @@
     await loadScript('exceljs.min.js');
     const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Faults');
     styleSheet(ws, 'Vehicle faults', 'Printed ' + new Date().toLocaleDateString('en-GB'), ['Vehicle', 'Type', 'Item', 'Severity', 'Problem', 'Cause', 'Accountable', 'Action', 'Do by', 'Incident', 'Reported', 'By', 'Status', 'Closed', 'Closing note'], [16, 14, 22, 10, 44, 14, 18, 34, 12, 10, 12, 14, 9, 12, 30]);
-    addBody(ws, P.faults.slice().sort((a, b) => (a.status === 'Open' ? 0 : 1) - (b.status === 'Open' ? 0 : 1)).map(f => { const v = veh(f.vehicle_id); return [vlabel(v), v ? kindOf(v) : '', f.item, f.severity, f.description, f.reported_date, f.reported_by, f.status, f.closed_date || '', f.closed_note]; }));
+    addBody(ws, P.faults.slice().sort((a, b) => (a.status === 'Open' ? 0 : 1) - (b.status === 'Open' ? 0 : 1)).map(f => { const v = veh(f.vehicle_id); return [vlabel(v), v ? kindOf(v) : '', f.item, f.severity, f.description, f.cause, f.accountable, f.action, f.due_date || '', f.incident_id ? '#' + f.incident_id : '', f.reported_date, f.reported_by, f.status, f.closed_date || '', f.closed_note]; }));
     const buf = await wb.xlsx.writeBuffer();
     download(`Vehicle faults ${todayISO()}.xlsx`, new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   }
