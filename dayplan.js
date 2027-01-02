@@ -77,7 +77,7 @@
       const today = todayISO(), lo = addDays(date < today ? date : today, -1), hi = date > today ? date : today;
       const [vehicles, drivers, plan, abs, faults, checks, wash, papers, adocs, dtypes, bds, incs, tom, sights, lastChecks, lastPlan, siteV, acts, safety, wlog, hand] = await Promise.all([
         get('assets?select=id,category,gcf_no,internal_no,plate,description,truck_kind,status,photo_url&on_register=neq.false&order=gcf_no').then(r => r.map(vOut)),
-        get('drivers?select=id,name,phone&active=eq.true&order=name'),
+        get('drivers?select=id,name,phone,section&active=eq.true&order=name'),
         get('day_plan?select=*&order=id&plan_date=eq.' + dt),
         get('day_absence?select=*&plan_date=eq.' + dt),
         get('vehicle_faults?select=*&order=reported_date.desc,id.desc&limit=800'),
@@ -126,15 +126,26 @@
     return { k: 'mute', txt: 'Not checked' };
   }
   const fitChip = f => chip(f.txt, f.k);
+  /* Trucks and Light vehicles are dispatched separately: own plan, own drivers, own schedule */
+  const SECS = ['Trucks', 'Light vehicles'];
+  let SEC = (() => { try { const v = localStorage.getItem('dp.sec'); return SECS.includes(v) ? v : 'Trucks'; } catch (e) { return 'Trucks'; } })();
+  const setSec = k => { SEC = k; try { localStorage.setItem('dp.sec', k); } catch (e) { /* ignore */ } };
+  const secOfVeh = v => isLV(v) ? 'Light vehicles' : 'Trucks';
+  const rowSec = a => { const v = a.vehicle_id ? veh(a.vehicle_id) : null; return v ? secOfVeh(v) : (a.section || 'Trucks'); };
+  const secPlan = s => P.plan.filter(a => rowSec(a) === (s || SEC));
+  const secDrivers = s => P.drivers.filter(d => !d.section || d.section === 'Both' || d.section === (s || SEC));
+  const SEC_KINDS = { Trucks: ['Horse', 'Rigid', 'Truck'], 'Light vehicles': ['Light vehicle'] };
+  const secTitle = s => (s || SEC) === 'Trucks' ? 'Truck dispatch' : 'LV dispatch';
+  const secChips = (n, attr) => `<div class="chips">${SECS.map(k => `<button type="button" class="chip${SEC === k ? ' on' : ''}" ${attr}="${k}">${k === 'Trucks' ? 'Truck dispatch' : 'LV dispatch'}${n && n[k] != null ? ' (' + n[k] + ')' : ''}</button>`).join('')}</div>`;
   const absMap = () => { const m = {}; P.abs.forEach(a => { m[a.driver_id] = a; }); return m; };
 
   /* ---------- plan screen ---------- */
   function plansSorted() {
-    return P.plan.slice().sort((a, b) => CATS.indexOf(a.category) - CATS.indexOf(b.category) || (vlabel(veh(a.vehicle_id)) || a.activity).localeCompare(vlabel(veh(b.vehicle_id)) || b.activity, undefined, { numeric: true }) || a.id - b.id);
+    return secPlan().slice().sort((a, b) => CATS.indexOf(a.category) - CATS.indexOf(b.category) || (vlabel(veh(a.vehicle_id)) || a.activity).localeCompare(vlabel(veh(b.vehicle_id)) || b.activity, undefined, { numeric: true }) || a.id - b.id);
   }
   function warnings() {
     const w = [], am = absMap(), seen = {};
-    P.plan.forEach(a => {
+    secPlan().forEach(a => {
       const v = veh(a.vehicle_id), nm = v ? vlabel(v) : (a.activity || 'row');
       [['driver_ds_id', 'day'], ['driver_ns_id', 'night']].forEach(([k, sh]) => {
         const id = a[k]; if (!id) return;
@@ -160,13 +171,14 @@
     if (false) { el.innerHTML = '<div class="fc"><h4>Day plan</h4><p class="muted">Sign in to use the plan: Data tab, Cloud sync. Use an office account.</p></div>'; return; }
     const stale = P.date !== date;
     const rows = stale ? [] : plansSorted(), am = stale ? {} : absMap();
-    const unavail = stale ? 0 : P.abs.length;
+    const unavail = stale ? 0 : P.abs.filter(x => secDrivers().some(d => d.id === x.driver_id)).length;
     const fits = rows.filter(a => a.vehicle_id && veh(a.vehicle_id));
     const unfit = fits.filter(a => fitness(veh(a.vehicle_id), date).k === 'bad').length;
     const unchecked = fits.filter(a => fitness(veh(a.vehicle_id), date).k === 'mute').length;
     const w = stale ? [] : warnings();
-    const dw = dayWord(date);
+    const dw = dayWord(date), cnt = { Trucks: stale ? 0 : secPlan('Trucks').length, 'Light vehicles': stale ? 0 : secPlan('Light vehicles').length };
     el.innerHTML = `
+    ${secChips(cnt, 'data-sec')}
     <div class="dp-bar">
       <button class="btn" id="dpPrev" type="button" aria-label="Previous day">&#9664;</button>
       <input type="date" id="dpDate" value="${esc(date)}" aria-label="Plan date">
@@ -176,7 +188,7 @@
     </div>
     ${err ? `<div class="fc warnbox"><b>${esc(err)}</b></div>` : ''}
     <div class="tiles dash">
-      <div class="tile"><b>${rows.length}</b><span>Assignments</span></div>
+      <div class="tile"><b>${rows.length}</b><span>${esc(secTitle())}</span></div>
       <div class="tile ${unfit ? 'bad' : 'good'}"><b>${unfit}</b><span>Unfit vehicles planned</span></div>
       <div class="tile ${unchecked ? 'warn' : 'good'}"><b>${unchecked}</b><span>Not checked</span></div>
       <div class="tile ${unavail ? 'warn' : ''}"><b>${unavail}</b><span>Off, sick, absent</span></div>
@@ -185,7 +197,7 @@
     ${washCard()}
     ${w.length ? `<div class="fc warnbox">${w.map(x => `<div>&#9888; ${esc(x)}</div>`).join('')}</div>` : ''}
     <div class="row">
-      <button class="btn primary" id="dpAdd" type="button">Add assignment</button>
+      <button class="btn primary" id="dpAdd" type="button">Add to ${SEC === 'Trucks' ? 'truck' : 'LV'} dispatch</button>
       <button class="btn" id="dpCopy" type="button">Copy from ${esc(shortDate(addDays(date, -1)))}</button>
       <button class="btn" id="dpPrintBtn" type="button">Print or PDF</button>
       <button class="btn primary" id="dpWa" type="button">WhatsApp</button><button class="btn" id="dpCp" type="button">Copy text</button>
@@ -197,13 +209,13 @@
       <button class="btn" id="dpSetup" type="button">Add vehicles or drivers</button>
       ${loading ? '<span class="muted">Loading...</span>' : '<button class="link" id="dpReload" type="button">Refresh</button>'}
     </div>
-    <h4>Vehicles and drivers</h4>
+    <h4>${esc(secTitle())}: vehicles and drivers</h4>
     ${rows.length ? `<div class="dp-wrap"><table class="mini dp-tbl"><thead><tr><th>Vehicle</th><th>Trailer</th><th>Day shift</th><th>Night shift</th><th>What</th><th>Trip</th><th>Km</th><th>Fitness</th><th></th></tr></thead><tbody>
       ${rows.map(a => rowHTML(a)).join('')}</tbody></table></div>` : `<p class="muted">${loading ? 'Loading...' : 'Nothing planned for this day yet. Add an assignment, or copy the previous day.'}${!loading && !P.vehicles.length && !err ? ' No vehicles are loaded yet: use Add vehicles or drivers.' : ''}</p>`}
     <h4>People</h4>
     <div class="muted">Everyone is available unless you mark them. Marked drivers cannot be missed when you assign vehicles.</div>
-    <div class="dp-wrap"><table class="mini dp-tbl"><thead><tr><th>Driver</th><th>Status</th><th>Assigned</th></tr></thead><tbody>
-      ${P.drivers.length ? P.drivers.map(d => peopleRow(d, am)).join('') : '<tr><td colspan="3" class="muted">No drivers yet. In the Timers tab, use Add drivers (list).</td></tr>'}</tbody></table></div>`;
+    <div class="dp-wrap"><table class="mini dp-tbl"><thead><tr><th>Driver</th><th>Status</th><th>Assigned</th><th>Works on</th></tr></thead><tbody>
+      ${secDrivers().length ? secDrivers().map(d => peopleRow(d, am)).join('') : '<tr><td colspan="4" class="muted">No drivers in this section yet. Set a driver\'s section in the People table, or use Add vehicles or drivers.</td></tr>'}</tbody></table></div>`;
     wirePlan(el);
   }
   function rowHTML(a) {
@@ -224,10 +236,13 @@
     const ab = am[d.id], a = P.plan.filter(x => x.driver_ds_id === d.id || x.driver_ns_id === d.id);
     const where = a.map(x => { const v = veh(x.vehicle_id); return (v ? vlabel(v) : x.activity || x.category) + (x.driver_ds_id === d.id ? ' (day)' : ' (night)'); }).join(', ');
     return `<tr><td>${esc(d.name)}</td><td><select data-ab="${d.id}" aria-label="Status of ${esc(d.name)}"><option value="">Available</option>${ABSENT.map(s => `<option${ab && ab.status === s ? ' selected' : ''}>${s}</option>`).join('')}</select></td>
-      <td>${where ? esc(where) : (ab ? '' : '<span class="muted">Not assigned</span>')}</td></tr>`;
+      <td>${where ? esc(where) : (ab ? '' : '<span class="muted">Not assigned</span>')}</td>
+      <td><select data-dsec="${d.id}" aria-label="Section of ${esc(d.name)}">${['Both', 'Trucks', 'Light vehicles'].map(o => `<option value="${o}"${(d.section || 'Both') === o ? ' selected' : ''}>${o}</option>`).join('')}</select></td></tr>`;
   }
   function wirePlan(el) {
     const setDate = d => { if (!d) return; date = d; loadAll(true); paintPlan(); };
+    $$('[data-sec]', el).forEach(b => b.onclick = () => { setSec(b.dataset.sec); paint(); });
+    $$('[data-dsec]', el).forEach(x => x.onchange = () => { if (!canEdit()) return toast('Your role cannot edit the plan.'); act(async () => { await api('PATCH', 'drivers?id=eq.' + x.dataset.dsec, { section: x.value }); const d = drv(x.dataset.dsec); if (d) d.section = x.value; paint(); loadAll(true); }, 'Saved'); });
     $('#dpDate').onchange = e => setDate(e.target.value);
     $('#dpPrev').onclick = () => setDate(addDays(date, -1));
     $('#dpNext').onclick = () => setDate(addDays(date, 1));
@@ -277,12 +292,12 @@
     if (P.date !== date) return toast('Still loading, try again in a moment.');
     const a = id ? P.plan.find(x => x.id === id) : Object.assign({ category: 'Trip' }, pre || {});
     if (!a) return;
-    const am = absMap();
-    const drvOpts = sel => '<option value="">None</option>' + P.drivers.map(d => opt(d.id, d.name + (am[d.id] ? ' (' + am[d.id].status + ')' : ''), sel)).join('');
-    openModal(`<h3>${id ? 'Edit assignment' : 'Add assignment'}</h3><div class="muted">${esc(longDate(date))}</div>
+    const am = absMap(), sc = id ? rowSec(a) : SEC;
+    const drvOpts = sel => '<option value="">None</option>' + P.drivers.filter(d => d.id === sel || secDrivers(sc).includes(d)).map(d => opt(d.id, d.name + (am[d.id] ? ' (' + am[d.id].status + ')' : ''), sel)).join('');
+    openModal(`<h3>${id ? 'Edit assignment' : 'Add assignment'} <span class="muted">${esc(secTitle(sc))}</span></h3><div class="muted">${esc(longDate(date))}</div>
       <div class="grid">
         <label>Type of work<select id="aCat">${CATS.map(c => opt(c, c, a.category)).join('')}</select></label>
-        <label class="span2">Vehicle (truck or light vehicle)<select id="aVeh">${vehOptions(a.vehicle_id, ['Horse', 'Rigid', 'Truck', 'Light vehicle'])}</select></label>
+        <label class="span2">Vehicle (${sc === 'Trucks' ? 'truck' : 'light vehicle'})<select id="aVeh">${vehOptions(a.vehicle_id, SEC_KINDS[sc])}</select></label>
         <div class="span2" id="aFit"></div>
         <label class="span2">Trailer<select id="aTr">${vehOptions(a.trailer_id, ['Trailer'], true)}</select></label>
         <label>Day shift driver<select id="aDs">${drvOpts(a.driver_ds_id)}</select></label>
@@ -310,7 +325,7 @@
       for (const [inp, sel] of [['#aDsN', '#aDs'], ['#aNsN', '#aNs']]) {
         const nm = $(inp).value.replace(/\s+/g, ' ').trim(); if (!nm) continue;
         let d = P.drivers.find(x => x.name.toLowerCase() === nm.toLowerCase());
-        if (!d) { try { const r = await api('POST', 'drivers', { name: nm }); d = Array.isArray(r) ? r[0] : r; P.drivers.push(d); } catch (e) { return toast('Could not add driver: ' + e.message); } }
+        if (!d) { try { const r = await api('POST', 'drivers', { name: nm, section: sc }); d = Array.isArray(r) ? r[0] : r; P.drivers.push(d); } catch (e) { return toast('Could not add driver: ' + e.message); } }
         if (d) { if (![...$(sel).options].some(o => o.value === d.id)) $(sel).add(new Option(d.name, d.id)); $(sel).value = d.id; }
       }
       const num = s => $(s).value || null, cat = $('#aCat').value;
@@ -318,7 +333,7 @@
       if (!body.vehicle_id && !body.activity) return toast('Choose a vehicle, or say what it is (for example Service truck).');
       act(async () => {
         if (id) await api('PATCH', 'day_plan?id=eq.' + id, body);
-        else await api('POST', 'day_plan', Object.assign(body, { created_by: who(), created_at: new Date().toISOString() }));
+        else await api('POST', 'day_plan', Object.assign(body, { section: sc, created_by: who(), created_at: new Date().toISOString() }));
         closeModal(); await loadAll(true);
       }, 'Saved');
     };
@@ -327,10 +342,10 @@
     if (!canEdit()) return toast('Your role cannot edit the plan.');
     const prev = addDays(date, -1);
     act(async () => {
-      const rows = await get('day_plan?select=*&order=id&plan_date=eq.' + prev);
-      if (!rows.length) return toast('Nothing planned on ' + shortDate(prev));
-      if (P.plan.length && !confirm(`${shortDate(date)} already has ${P.plan.length} assignment${P.plan.length > 1 ? 's' : ''}. Add ${rows.length} more from ${shortDate(prev)}?`)) return;
-      const keep = ['category', 'vehicle_id', 'trailer_id', 'driver_ds_id', 'driver_ns_id', 'activity', 'origin', 'destination', 'km', 'notes'];
+      const rows = (await get('day_plan?select=*&order=id&plan_date=eq.' + prev)).filter(r => rowSec(r) === SEC);
+      if (!rows.length) return toast('Nothing planned in ' + secTitle() + ' on ' + shortDate(prev));
+      if (secPlan().length && !confirm(`${shortDate(date)} already has ${secPlan().length} assignment${secPlan().length > 1 ? 's' : ''} in ${secTitle()}. Add ${rows.length} more from ${shortDate(prev)}?`)) return;
+      const keep = ['category', 'vehicle_id', 'trailer_id', 'driver_ds_id', 'driver_ns_id', 'activity', 'origin', 'destination', 'km', 'notes', 'section'];
       const body = rows.map(r => { const o = { plan_date: date, created_by: who(), created_at: new Date().toISOString() }; keep.forEach(k => { o[k] = r[k]; }); return o; });
       await api('POST', 'day_plan', body); await loadAll(true); toast(`${rows.length} copied. Check drivers.`);
     });
@@ -548,8 +563,8 @@
       const v = veh(a.vehicle_id), t = veh(a.trailer_id), ds = drv(a.driver_ds_id), ns = drv(a.driver_ns_id);
       return { vehicle: v ? vlabel(v) : (a.activity || ''), kind: v ? kindOf(v) : '', model: v ? v.model || '' : '', trailer: t ? vlabel(t) : '', ds: ds ? ds.name : '', ns: ns ? ns.name : '', cat: a.category, act: a.activity || '', from: a.origin || '', to: a.destination || '', km: a.km == null ? '' : a.km, status: a.status || 'Planned', fit: v ? fitness(v, date).txt : '', ref: a.request_ref || '', by: a.requested_by || '', notes: a.notes || '' };
     });
-    const people = P.drivers.map(d => {
-      const ab = am[d.id], ass = P.plan.filter(x => x.driver_ds_id === d.id || x.driver_ns_id === d.id).map(x => { const v = veh(x.vehicle_id); return (v ? vlabel(v) : x.activity || x.category) + (x.driver_ds_id === d.id ? ' (day)' : ' (night)'); }).join(', ');
+    const people = secDrivers().map(d => {
+      const ab = am[d.id], ass = secPlan().filter(x => x.driver_ds_id === d.id || x.driver_ns_id === d.id).map(x => { const v = veh(x.vehicle_id); return (v ? vlabel(v) : x.activity || x.category) + (x.driver_ds_id === d.id ? ' (day)' : ' (night)'); }).join(', ');
       return { name: d.name, status: ab ? ab.status : 'Available', assigned: ass };
     });
     return { rows, people, faults: P.faults.filter(f => f.status === 'Open') };
@@ -561,9 +576,9 @@
   }
   function confirmAll() {
     if (!canEdit()) return toast('Your role cannot edit the plan.');
-    const todo = P.plan.filter(a => a.status !== 'Confirmed');
+    const todo = secPlan().filter(a => a.status !== 'Confirmed');
     if (!todo.length) return toast('Nothing to confirm.');
-    act(async () => { await api('PATCH', 'day_plan?plan_date=eq.' + date + '&status=neq.Confirmed', { status: 'Confirmed' }); await loadAll(true); }, todo.length + ' confirmed');
+    act(async () => { await api('PATCH', 'day_plan?id=in.(' + todo.map(a => a.id).join(',') + ')', { status: 'Confirmed' }); await loadAll(true); }, todo.length + ' confirmed in ' + secTitle());
   }
 
   /* ---------- driver log (confirmed days, continuous) ---------- */
@@ -836,7 +851,7 @@
   // Dispatch washing card: counts first, then only the assets that need action, colour coded.
   let wcAll = false;
   function washCard() {
-    const rows = P.vehicles.map(v => ({ v, i: washInfo(v) })).filter(x => x.i);
+    const rows = P.vehicles.filter(v => secOfVeh(v) === SEC).map(v => ({ v, i: washInfo(v) })).filter(x => x.i);
     if (!rows.length) return '';
     const st = x => x.i.late > 0 ? 'bad' : x.i.late === 0 ? 'warn' : (x.i.per && x.i.cnt >= x.i.per) ? 'good' : 'info';
     const G = { bad: [], warn: [], info: [], good: [] };
@@ -875,8 +890,8 @@
   }
   const washEvery = w => w.per_week ? w.per_week + ' a week' : w.every_days + 'd';
   const washNext = i => i.late >= 0 ? chip(i.late ? i.late + 'd behind' : 'Wash today', 'bad') : (i.per && i.cnt >= i.per ? chip('Done this week', 'good') : esc(shortDate(i.next))) + (i.per ? ` <span class="muted">${i.cnt}/${i.per} this week</span>` : '');
-  function washDue() {
-    return P.vehicles.map(v => ({ v, i: washInfo(v) })).filter(x => x.i && x.i.late >= 0).map(x => ({ v: x.v, late: x.i.late, w: x.i.w })).sort((a, b) => b.late - a.late);
+  function washDue(sec) {
+    return P.vehicles.filter(v => !sec || secOfVeh(v) === sec).map(v => ({ v, i: washInfo(v) })).filter(x => x.i && x.i.late >= 0).map(x => ({ v: x.v, late: x.i.late, w: x.i.w })).sort((a, b) => b.late - a.late);
   }
   function openWash() {
     const vs = P.vehicles.filter(v => !isTrailer(v) || washInfo(v));
@@ -910,8 +925,8 @@
   }
 
   /* the text sent out each day: who goes where, reserved vehicles, standby, who is off or sick */
-  function distText(d, plan, am, head) {
-    const x = scDay(d, plan, am), L = [head, ''];
+  function distText(d, plan, am, head, sec) {
+    const x = scDay(d, plan, am, sec || SEC), L = [head, ''];
     const line = (a, i) => { const v = veh(a.vehicle_id), t = veh(a.trailer_id), ds = drv(a.driver_ds_id), ns = drv(a.driver_ns_id);
       const route = [a.origin, a.destination].filter(Boolean).join(' \u2192 ');
       const o = ['*' + (i + 1) + '. ' + (v ? vlabel(v) : a.activity || a.category) + '*' + (a.status === 'Confirmed' ? ' \u2705' : '') + (v ? ' (' + kindOf(v) + ')' : '') + (t ? ' + ' + vlabel(t) : ''), 'Day: ' + (ds ? ds.name : '-') + ' | Night: ' + (ns ? ns.name : '-')];
@@ -929,8 +944,8 @@
     return L.join('\n').trim();
   }
   function waText() {
-    let t = distText(date, P.plan, absMap(), '*DAILY PLAN: ' + longDate(date) + '*');
-    const wd = washDue(); if (wd.length) t += '\n\n*Wash due (' + wd.length + '):* ' + wd.slice(0, 15).map(x => x.v.gcf_no || x.v.reg).join(', ') + (wd.length > 15 ? ' +' + (wd.length - 15) + ' more' : '');
+    let t = distText(date, secPlan(), absMap(), '*' + secTitle().toUpperCase() + ': ' + longDate(date) + '*', SEC);
+    const wd = washDue(SEC); if (wd.length) t += '\n\n*Wash due (' + wd.length + '):* ' + wd.slice(0, 15).map(x => x.v.gcf_no || x.v.reg).join(', ') + (wd.length > 15 ? ' +' + (wd.length - 15) + ' more' : '');
     return t;
   }
   function shareWa() {
@@ -947,7 +962,7 @@
     const { rows, people, faults } = dayRows();
     const away = people.filter(p => p.status !== 'Available'), free = people.filter(p => p.status === 'Available' && !p.assigned);
     const root = document.createElement('div'); root.id = 'dpPrint';
-    root.innerHTML = `<h1>Daily plan: ${esc(longDate(date))}</h1>
+    root.innerHTML = `<h1>${esc(secTitle())}: ${esc(longDate(date))}</h1>
       <h2>Vehicles and drivers</h2>
       <table><thead><tr><th>Vehicle</th><th>Trailer</th><th>Day shift</th><th>Night shift</th><th>Work</th><th>Trip</th><th>Km</th><th>Fitness</th></tr></thead><tbody>
       ${rows.length ? rows.map(r => `<tr><td><b>${esc(r.vehicle)}</b><br>${esc(r.kind)}${r.model ? ' ' + esc(r.model) : ''}</td><td>${esc(r.trailer)}</td><td>${esc(r.ds)}</td><td>${esc(r.ns)}</td><td>${esc(r.cat)}<br>${esc(r.act)}</td><td>${esc([r.from, r.to].filter(Boolean).join(' \u2192 '))}${r.ref ? '<br>Ref ' + esc(r.ref) + (r.by ? ' (' + esc(r.by) + ')' : '') : ''}${r.notes ? '<br>' + esc(r.notes) : ''}</td><td>${esc(r.km)}</td><td>${esc(r.fit)}</td></tr>`).join('') : '<tr><td colspan="8">Nothing planned.</td></tr>'}</tbody></table>
@@ -982,7 +997,7 @@
     await loadScript('exceljs.min.js');
     const { rows, people, faults } = dayRows(), wb = new ExcelJS.Workbook(), sub = longDate(date);
     const ws = wb.addWorksheet('Day plan');
-    styleSheet(ws, 'Daily plan', sub, ['Vehicle', 'Type', 'Model', 'Trailer', 'Day shift', 'Night shift', 'Work', 'What', 'From', 'To', 'Km', 'Fitness', 'Request ref', 'Requested by', 'Notes'], [16, 13, 20, 14, 18, 18, 16, 22, 14, 14, 9, 20, 12, 16, 28]);
+    styleSheet(ws, secTitle(), sub, ['Vehicle', 'Type', 'Model', 'Trailer', 'Day shift', 'Night shift', 'Work', 'What', 'From', 'To', 'Km', 'Fitness', 'Request ref', 'Requested by', 'Notes'], [16, 13, 20, 14, 18, 18, 16, 22, 14, 14, 9, 20, 12, 16, 28]);
     addBody(ws, rows.map(r => [r.vehicle, r.kind, r.model, r.trailer, r.ds, r.ns, r.cat, r.act, r.from, r.to, r.km, r.fit, r.ref, r.by, r.notes]));
     ws.eachRow((row, n) => { if (n > 4) { const c = row.getCell(13); if (/^Unfit/.test(c.value || '')) c.font = { bold: true, color: { argb: 'FFC0392B' } }; else if (c.value === 'Fit') c.font = { color: { argb: 'FF2E7D32' } }; } });
     const wp = wb.addWorksheet('People');
@@ -992,7 +1007,7 @@
     styleSheet(wf, 'Open faults', sub, ['Vehicle', 'Type', 'Item', 'Severity', 'Problem', 'Cause', 'Accountable', 'Action', 'Do by', 'Incident', 'Reported', 'Reported by'], [16, 14, 22, 10, 44, 14, 18, 34, 12, 10, 12, 16]);
     addBody(wf, faults.map(f => { const v = veh(f.vehicle_id); return [vlabel(v), v ? kindOf(v) : '', f.item, f.severity, f.description, f.cause, f.accountable, f.action, f.due_date, f.incident_id ? '#' + f.incident_id : '', f.reported_date, f.reported_by]; }));
     const buf = await wb.xlsx.writeBuffer();
-    download(`Day plan ${date}.xlsx`, new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    download(`${secTitle()} ${date}.xlsx`, new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   }
   async function excelFaults() {
     await loadScript('exceljs.min.js');
@@ -1519,7 +1534,8 @@
     if (id === 'docsout') return { title: 'Documents out and custody', sub: rangeLbl(), sections: [{ title: 'Out now', cols: ['Vehicle', 'Document', 'With', 'Since', 'Days out'], rows: outNow().map(r => R([r.vehicle_id, vlabel(veh(r.vehicle_id)), r.doc, r.person, fmtD(r.log_date), -dIn(r.log_date)])) }, { title: 'Movement history', cols: ['Date', 'Vehicle', 'Document', 'Action', 'Person', 'Note'], rows: papers().filter(r => inRange(r.log_date)).map(r => R([r.vehicle_id, fmtD(r.log_date), vlabel(veh(r.vehicle_id)), r.doc, r.action, r.person, r.note])) }] };
     if (id === 'plan') {
       const [pl, ab] = await Promise.all([get('day_plan?select=*&order=id&plan_date=eq.' + RP.date), get('day_absence?select=*&plan_date=eq.' + RP.date)]);
-      return { title: 'Daily dispatch plan', sub: longDate(RP.date), sections: [{ title: 'Vehicles', cols: ['Vehicle', 'Trailer', 'Day shift', 'Night shift', 'Work', 'Trip', 'Km', 'Status'], rows: pl.map(a => R([a.vehicle_id, vlabel(veh(a.vehicle_id)), vlabel(veh(a.trailer_id)), dname(a.driver_ds_id), dname(a.driver_ns_id), a.category, [a.activity, [a.origin, a.destination].filter(Boolean).join(' \u2192 ')].filter(Boolean).join(': '), a.km == null ? '' : a.km, a.status || 'Planned'])) }, { title: 'Off, sick, absent', cols: ['Driver', 'Status'], rows: ab.map(a => R([null, dname(a.driver_id), a.status])) }] };
+      const mk = (sec, ttl) => ({ title: ttl, cols: ['Vehicle', 'Trailer', 'Day shift', 'Night shift', 'Work', 'Trip', 'Km', 'Status'], rows: pl.filter(a => rowSec(a) === sec).map(a => R([a.vehicle_id, vlabel(veh(a.vehicle_id)), vlabel(veh(a.trailer_id)), dname(a.driver_ds_id), dname(a.driver_ns_id), a.category, [a.activity, [a.origin, a.destination].filter(Boolean).join(' \u2192 ')].filter(Boolean).join(': '), a.km == null ? '' : a.km, a.status || 'Planned'])) });
+      return { title: 'Daily dispatch plan', sub: longDate(RP.date), sections: [mk('Trucks', 'Truck dispatch'), mk('Light vehicles', 'LV dispatch'), { title: 'Off, sick, absent', cols: ['Driver', 'Status'], rows: ab.map(a => R([null, dname(a.driver_id), a.status])) }] };
     }
     if (id === 'log' || id === 'drivers') {
       const pl = await get('day_plan?select=*&order=plan_date,id&plan_date=gte.' + RP.from + '&plan_date=lte.' + RP.to + '&status=eq.Confirmed');
@@ -1688,7 +1704,7 @@
   const scKey = () => SC.from + '|' + SC.to;
   const scDays = () => { const o = []; for (let d = SC.from, n = 0; d <= SC.to && n < 14; d = addDays(d, 1), n++) o.push(d); return o; };
   const wkd = iso => new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short' });
-  const scOn = d => SC.plan.filter(a => a.plan_date === d);
+  const scOn = (d, sec) => SC.plan.filter(a => a.plan_date === d && rowSec(a) === (sec || SEC));
   const scAbsMap = d => { const m = {}; SC.abs.filter(a => a.plan_date === d).forEach(a => { m[a.driver_id] = a; }); return m; };
   const scAway = ['Grounded', 'Awaiting parts', 'In workshop'];
   function scVehOff(v) {
@@ -1696,18 +1712,18 @@
     if (scAway.includes(v.status)) return v.status;
     return '';
   }
-  const scVehs = () => P.vehicles.filter(v => !isTrailer(v)).sort((a, b) => vlabel(a).localeCompare(vlabel(b), undefined, { numeric: true }));
-  function scDay(d, on0, am0) {
-    const on = on0 || scOn(d), am = am0 || scAbsMap(d);
+  const scVehs = sec => P.vehicles.filter(v => !isTrailer(v) && secOfVeh(v) === (sec || SEC)).sort((a, b) => vlabel(a).localeCompare(vlabel(b), undefined, { numeric: true }));
+  function scDay(d, on0, am0, sec0) {
+    const sec = sec0 || SEC, on = on0 || scOn(d, sec), am = am0 || scAbsMap(d);
     const used = new Set(on.map(a => a.vehicle_id).filter(Boolean)), usedT = new Set(on.map(a => a.trailer_id).filter(Boolean));
-    const busyD = new Set(); on.forEach(a => { if (a.driver_ds_id) busyD.add(a.driver_ds_id); if (a.driver_ns_id) busyD.add(a.driver_ns_id); });
-    const vs = scVehs();
+    const busyD = new Set(); on.concat([...SC.plan, ...P.plan].filter(a => a.plan_date === d && rowSec(a) !== sec)).forEach(a => { if (a.driver_ds_id) busyD.add(a.driver_ds_id); if (a.driver_ns_id) busyD.add(a.driver_ns_id); });
+    const vs = scVehs(sec), pool = secDrivers(sec);
     return {
       on, am, trips: on.filter(a => a.category === 'Trip').length, unconf: on.filter(a => a.status !== 'Confirmed').length,
       working: vs.filter(v => used.has(v.id)),
       sbV: vs.filter(v => !used.has(v.id) && !scVehOff(v)), offV: vs.filter(v => !used.has(v.id) && scVehOff(v)),
-      freeTr: P.vehicles.filter(v => isTrailer(v) && !usedT.has(v.id)).length,
-      sbD: P.drivers.filter(x => !am[x.id] && !busyD.has(x.id)), offD: P.drivers.filter(x => am[x.id]), busyD
+      freeTr: sec === 'Trucks' ? P.vehicles.filter(v => isTrailer(v) && !usedT.has(v.id)).length : 0,
+      sbD: pool.filter(x => !am[x.id] && !busyD.has(x.id)), offD: pool.filter(x => am[x.id]), busyD
     };
   }
   function scHist(id) { // days worked in the 14 days before the range
@@ -1748,8 +1764,9 @@
       <div class="row"><button class="btn" data-sca="${d}" type="button">Add</button>${x.on.length && days.length > 1 ? `<button class="btn" data-scc="${d}" type="button">Copy to other days</button>` : ''}<button class="btn" data-scd="${d}" type="button">Open day</button></div></div>`; }).join('');
     let body = '';
     if (SC.tab === 'vehicles') {
-      const kinds = { Trucks: v => !isTrailer(v) && !isLV(v), 'Light vehicles': v => isLV(v), Trailers: v => isTrailer(v), All: () => true };
-      const list = P.vehicles.filter(kinds[SC.kind] || kinds.All).sort((a, b) => vlabel(a).localeCompare(vlabel(b), undefined, { numeric: true }));
+      const kinds = SEC === 'Trucks' ? { Trucks: v => !isTrailer(v) && !isLV(v), Trailers: v => isTrailer(v), All: v => !isLV(v) } : { 'Light vehicles': v => isLV(v) };
+      const kind = kinds[SC.kind] ? SC.kind : Object.keys(kinds)[Object.keys(kinds).length - 1];
+      const list = P.vehicles.filter(kinds[kind]).sort((a, b) => vlabel(a).localeCompare(vlabel(b), undefined, { numeric: true }));
       const cell = (v, d) => {
         const as = D[d].on.filter(a => isTrailer(v) ? a.trailer_id === v.id : a.vehicle_id === v.id);
         if (as.length) return as.map(a => { const ds = drv(a.driver_ds_id), ns = drv(a.driver_ns_id), pr = isTrailer(v) ? veh(a.vehicle_id) : veh(a.trailer_id);
@@ -1758,20 +1775,21 @@
         const off = scVehOff(v);
         return off ? `<button class="sc-sb sc-un" data-sca="${d}" data-v="${v.id}" type="button">${esc(off)}: use anyway +</button>` : `<button class="sc-sb" data-sca="${d}" data-v="${v.id}" type="button">Standby +</button>`;
       };
-      body = `<div class="chips">${Object.keys(kinds).map(k => `<button class="chip${SC.kind === k ? ' on' : ''}" data-sck="${k}" type="button">${esc(k)}</button>`).join('')}</div>
+      body = `<div class="chips">${Object.keys(kinds).map(k => `<button class="chip${kind === k ? ' on' : ''}" data-sck="${k}" type="button">${esc(k)}</button>`).join('')}</div>
         <div class="dp-wrap"><table class="mini dp-tbl sc-tbl"><thead><tr><th>Vehicle</th>${days.map(d => `<th>${esc(wkd(d))} ${esc(shortDate(d))}</th>`).join('')}</tr></thead><tbody>
         ${list.map(v => `<tr><td><b>${esc(vlabel(v))}</b><div class="muted">${esc(kindOf(v))}${v.model ? ' ' + esc(v.model) : ''}</div></td>${days.map(d => `<td>${cell(v, d)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${days.length + 1}" class="muted">No vehicles.</td></tr>`}</tbody></table></div>`;
     } else {
       body = `<div class="muted">Rotation check: the Last 14 days column shows how many days each driver worked before this schedule. Use the Standby selector to mark a driver off, sick, absent or on leave.</div>
         <div class="dp-wrap"><table class="mini dp-tbl sc-tbl"><thead><tr><th>Driver</th><th>Last 14 days</th>${days.map(d => `<th>${esc(wkd(d))} ${esc(shortDate(d))}</th>`).join('')}</tr></thead><tbody>
-        ${P.drivers.map(dr => `<tr><td><b>${esc(dr.name)}</b></td><td>${scHist(dr.id)}</td>${days.map(d => {
+        ${secDrivers().map(dr => `<tr><td><b>${esc(dr.name)}</b></td><td>${scHist(dr.id)}</td>${days.map(d => {
           const x = D[d], ab = x.am[dr.id], as = x.on.filter(a => a.driver_ds_id === dr.id || a.driver_ns_id === dr.id);
           const sel = `<select class="sc-ab${ab ? ' off' : ''}" data-sab="${d}|${dr.id}" aria-label="Status of ${esc(dr.name)} on ${esc(d)}"><option value="">Standby</option>${ABSENT.map(s => `<option${ab && ab.status === s ? ' selected' : ''}>${s}</option>`).join('')}</select>`;
           if (as.length && !ab) return `<td>${as.map(a => { const v = veh(a.vehicle_id); return `<div class="sc-a" data-sce="${a.id}" data-d="${d}"><b>${esc(v ? vlabel(v) : a.activity || a.category)}</b> <span class="muted">${a.driver_ds_id === dr.id ? 'day' : 'night'}</span><div class="muted">${esc(scWhat(a))}</div></div>`; }).join('')}</td>`;
           return `<td>${sel}${ab && as.length ? '<div class="pill bad">Planned but ' + esc(ab.status.toLowerCase()) + '</div>' : ''}</td>`; }).join('')}</tr>`).join('') || `<tr><td colspan="${days.length + 2}" class="muted">No drivers yet.</td></tr>`}</tbody></table></div>`;
     }
     el.innerHTML = `
-    <div class="dp-bar"><span class="dp-title"><b>Schedule</b> <span class="muted">${esc(shortDate(SC.from))}${span > 1 ? ' to ' + esc(shortDate(SC.to)) : ''} · ${span} day${span > 1 ? 's' : ''}</span></span>${SC.busy || !fresh ? '<span class="muted">Loading...</span>' : '<button class="link" id="scRe" type="button">Refresh</button>'}</div>
+    ${secChips(null, 'data-ssec')}
+    <div class="dp-bar"><span class="dp-title"><b>${esc(secTitle())} schedule</b> <span class="muted">${esc(shortDate(SC.from))}${span > 1 ? ' to ' + esc(shortDate(SC.to)) : ''} · ${span} day${span > 1 ? 's' : ''}</span></span>${SC.busy || !fresh ? '<span class="muted">Loading...</span>' : '<button class="link" id="scRe" type="button">Refresh</button>'}</div>
     <div class="chips"><button class="chip" data-scp="t1" type="button">Tomorrow</button><button class="chip" data-scp="t3" type="button">Next 3 days</button><button class="chip" data-scp="we" type="button">Weekend</button><button class="chip" data-scp="w1" type="button">Next 7 days</button></div>
     <div class="dp-bar"><button class="btn" id="scPrev" type="button" aria-label="Earlier">&#9664;</button><label class="muted">From <input type="date" id="scF" value="${esc(SC.from)}"></label><label class="muted">To <input type="date" id="scT" value="${esc(SC.to)}"></label><button class="btn" id="scNext" type="button" aria-label="Later">&#9654;</button></div>
     ${SC.err ? `<div class="fc warnbox"><b>${esc(SC.err)}</b></div>` : ''}
@@ -1789,6 +1807,7 @@
     openAssign(id, pre);
   }
   function wireSched(el) {
+    $$('[data-ssec]', el).forEach(b => b.onclick = () => { setSec(b.dataset.ssec); paint(); });
     $$('[data-scp]', el).forEach(b => b.onclick = () => { const t = todayISO(), k = b.dataset.scp;
       if (k === 't1') scSet(addDays(t, 1), addDays(t, 1)); else if (k === 't3') scSet(addDays(t, 1), addDays(t, 3));
       else if (k === 'w1') scSet(addDays(t, 1), addDays(t, 7)); else { const w = new Date(t + 'T00:00:00').getDay(), s = w === 6 || w === 0 ? t : addDays(t, 6 - w); scSet(s, w === 0 ? t : addDays(s, 1)); } });
@@ -1828,7 +1847,7 @@
       const picks = $$('[data-cd]').filter(c => c.checked).map(c => c.dataset.cd), rot = $('#cRot').checked;
       if (!picks.length) return toast('Tick at least one day');
       act(async () => {
-        const keep = ['category', 'vehicle_id', 'trailer_id', 'activity', 'origin', 'destination', 'km', 'notes'];
+        const keep = ['category', 'vehicle_id', 'trailer_id', 'activity', 'origin', 'destination', 'km', 'notes', 'section'];
         const dsL = rows.map(r => r.driver_ds_id), nsL = rows.map(r => r.driver_ns_id), pool = l => l.filter(Boolean);
         let made = 0, dropped = 0; const body = [];
         picks.forEach((t, j) => {
@@ -1850,7 +1869,7 @@
     days.forEach(d => {
       const x = scDay(d), taken = new Set(x.busyD);
       x.on.filter(a => !a.driver_ds_id && a.vehicle_id && a.category !== 'Workshop / check').forEach(a => {
-        const c = P.drivers.filter(p => !x.am[p.id] && !taken.has(p.id)).sort((p, q) => (use[p.id] || 0) - (use[q.id] || 0) || p.name.localeCompare(q.name))[0];
+        const c = secDrivers().filter(p => !x.am[p.id] && !taken.has(p.id)).sort((p, q) => (use[p.id] || 0) - (use[q.id] || 0) || p.name.localeCompare(q.name))[0];
         if (!c) return; taken.add(c.id); use[c.id] = (use[c.id] || 0) + 1; props.push({ a, d, c });
       });
     });
@@ -1862,11 +1881,11 @@
     $('#fOk').onclick = () => act(async () => { for (const p of props) await api('PATCH', 'day_plan?id=eq.' + p.a.id, { driver_ds_id: p.c.id }); closeModal(); SC.stale = true; await loadAll(true); }, props.length + ' drivers assigned');
   }
   function scText() {
-    return scDays().map(d => distText(d, scOn(d), scAbsMap(d), '*SCHEDULE: ' + longDate(d).toUpperCase() + '*')).join('\n\n------------------\n\n');
+    return scDays().map(d => distText(d, scOn(d), scAbsMap(d), '*' + secTitle().toUpperCase() + ' SCHEDULE: ' + longDate(d).toUpperCase() + '*')).join('\n\n------------------\n\n');
   }
   function scPrint() {
     const root = document.createElement('div'); root.id = 'dpPrint';
-    root.innerHTML = `<h1>Schedule: ${esc(shortDate(SC.from))}${SC.to > SC.from ? ' to ' + esc(shortDate(SC.to)) : ''}</h1>` + scDays().map(d => { const x = scDay(d); return `<h2>${esc(longDate(d))}</h2>
+    root.innerHTML = `<h1>${esc(secTitle())} schedule: ${esc(shortDate(SC.from))}${SC.to > SC.from ? ' to ' + esc(shortDate(SC.to)) : ''}</h1>` + scDays().map(d => { const x = scDay(d); return `<h2>${esc(longDate(d))}</h2>
       <table><thead><tr><th>Vehicle</th><th>Trailer</th><th>Day shift</th><th>Night shift</th><th>Work</th><th>Km</th></tr></thead><tbody>${x.on.length ? x.on.map(a => { const v = veh(a.vehicle_id), t = veh(a.trailer_id), ds = drv(a.driver_ds_id), ns = drv(a.driver_ns_id);
         return `<tr><td>${esc(v ? vlabel(v) : a.activity)}</td><td>${esc(t ? vlabel(t) : '')}</td><td>${esc(ds ? ds.name : '')}</td><td>${esc(ns ? ns.name : '')}</td><td>${esc(a.category)}: ${esc(scWhat(a))}</td><td>${a.km == null ? '' : esc(a.km)}</td></tr>`; }).join('') : '<tr><td colspan="6">Nothing planned.</td></tr>'}</tbody></table>
       <p><b>Standby vehicles:</b> ${esc(x.sbV.map(v => v.gcf_no || v.reg).join(', ') || 'none')}<br><b>Standby drivers:</b> ${esc(x.sbD.map(p => p.name).join(', ') || 'none')}${ABSENT.map(st => { const n = x.offD.filter(p => x.am[p.id].status === st); return n.length ? '<br><b>' + st + ':</b> ' + esc(n.map(p => p.name).join(', ')) : ''; }).join('')}</p>`; }).join('');

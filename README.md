@@ -55,3 +55,6 @@ The Plan, Faults and Papers screens use the **fleet-manager-pro** Supabase proje
 - New **Consolidated fleet report**: per vehicle summary, open faults, repairs done, breakdowns and incidents for the period.
 - Each Fleet tile has **Send report**: that vehicle's history with open faults and repairs done.
 - Fault form: Accountable takes any typed name (past names are suggested) and Reported by can be changed.
+
+## Dispatch sections
+Dispatch, Schedule, WhatsApp text, print, Excel and the Plan report are split into Truck dispatch and LV dispatch. Each driver has a "Works on" setting (Both / Trucks / Light vehicles) in the People table. Run the last block of phase2_dayplan.sql once.

@@ -165,3 +165,8 @@ alter table public.day_plan add constraint day_plan_category_check check (catego
 -- on its next sync. Applied as migration assets_to_register_sync (trigger assets_sync_register).
 -- 2 Jan 2027: personal tasks in action items (applied to live database)
 alter table public.action_items add column if not exists kind text not null default 'Driver', add column if not exists category text not null default '', add column if not exists updates jsonb not null default '[]'::jsonb;
+
+-- Dispatch sections: Truck dispatch vs LV dispatch
+alter table day_plan add column if not exists section text not null default 'Trucks';
+update day_plan set section='Light vehicles' where vehicle_id in (select id from assets where category ilike '%light%' or category ilike '%LV%') and section='Trucks';
+alter table drivers add column if not exists section text not null default 'Both';
